@@ -1,87 +1,79 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { useNodeStore } from './nodeStore';
-import { useSettingsStore } from './settingsStore';
 
-export type ProxyMode = 'off' | 'system' | 'tun';
+export type ProxyMode = 'off' | 'system' | 'tun' | 'rule';
 
 interface ProxyState {
-    mode: ProxyMode;
     isConnected: boolean;
-    activeNode: string | null;
-    setMode: (mode: ProxyMode) => Promise<void>;
-    setActiveNode: (nodeId: string) => Promise<void>;
-    checkStatus: () => Promise<void>;
-    _startProxy: (mode: ProxyMode, nodeId: string | null) => Promise<void>;
+    mode: string;
+    activeNodeId: string;
+    recentNodes: string[];
+    fetchProxyState: () => Promise<void>;
+    setMode: (mode: string) => Promise<void>;
+    selectNode: (nodeId: string) => Promise<void>;
+    toggleConnect: () => Promise<void>;
 }
 
 export const useProxyStore = create<ProxyState>((set, get) => ({
-    mode: 'off',
     isConnected: false,
-    activeNode: null,
+    mode: 'rule',
+    activeNodeId: '',
+    recentNodes: [],
 
-    _startProxy: async (mode, nodeId) => {
+    fetchProxyState: async () => {
         try {
-            if (mode === 'off') {
-                await invoke('stop_proxy');
-                set({ isConnected: false });
-                return;
-            }
-
-            // Get node config from nodeStore
-            const nodes = useNodeStore.getState().nodes;
-            const node = nodes.find(n => n.id === nodeId);
-
-            if (!node) {
-                console.warn("No active node selected!");
-                // Still we might just start with direct
-            }
-
-            // Fallback direct outbound if no node selected
-            const outboundNode = node?.config ? node.config : {
-                type: "direct",
-                tag: "proxy"
-            };
-
-            // Grab custom DNS settings and ports
-            const settings = useSettingsStore.getState();
-
-            await invoke('start_proxy', {
-                mode,
-                node_config: outboundNode,
-                dns_config: {
-                    remote: settings.dnsRemote,
-                    local: settings.dnsLocal
-                },
-                port_config: {
-                    socks: settings.socksPort,
-                    mixed: settings.mixedPort,
-                    allow_lan: settings.allowLan
-                }
+            const state: any = await invoke('get_proxy_state');
+            set({
+                activeNodeId: state.active_node_id || '',
+                mode: state.mode || 'rule'
             });
-
-            set({ isConnected: true });
         } catch (e) {
-            console.error('Failed to start proxy:', e);
-            set({ isConnected: false, mode: 'off' });
+            console.error('Failed to fetch proxy state', e);
         }
     },
 
     setMode: async (mode) => {
-        const { activeNode, _startProxy } = get();
-        await _startProxy(mode, activeNode);
         set({ mode });
+        const { activeNodeId } = get();
+        await invoke('save_proxy_state', { nodeId: activeNodeId, mode });
     },
 
-    setActiveNode: async (nodeId) => {
-        set({ activeNode: nodeId });
-        const { mode, _startProxy } = get();
-        if (mode !== 'off') {
-            await _startProxy(mode, nodeId);
+    selectNode: async (nodeId) => {
+        const { mode } = get();
+        set({ activeNodeId: nodeId });
+        await invoke('save_proxy_state', { nodeId, mode });
+    },
+
+    toggleConnect: async () => {
+        const { isConnected, mode, activeNodeId } = get();
+
+        try {
+            if (isConnected) {
+                await invoke('stop_proxy');
+                set({ isConnected: false });
+            } else {
+                // Get node config from nodeStore
+                const nodes = useNodeStore.getState().nodes;
+                const node = nodes.find(n => n.id === activeNodeId);
+
+                // Get dynamic config from backend
+                const appConfig: any = await invoke('get_app_config');
+                const dnsConfig = {};
+                const portConfig = appConfig.default_ports;
+
+                await invoke('start_proxy', {
+                    mode,
+                    nodeConfig: node ? node.config : {},
+                    dnsConfig,
+                    portConfig
+                });
+                set({ isConnected: true });
+            }
+        } catch (e) {
+            console.error('Connection failed', e);
+            set({ isConnected: false });
+            throw e;
         }
     },
-
-    checkStatus: async () => {
-        // Fetch current UI status if needed
-    }
 }));

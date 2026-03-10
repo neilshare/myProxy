@@ -23,12 +23,25 @@ pub async fn start_proxy(
 
     let config_path = app_dir.join("config.json");
 
-    // 2. Fetch user rules
+    // 2. Fetch user rules & rule subscriptions
     let user_rules = crate::commands::rules::get_rules(app.clone())
         .unwrap_or_else(|_| vec![]);
+    let rule_subs = crate::commands::rules::get_rule_subscriptions(app.clone())
+        .unwrap_or_else(|_| vec![]);
+
+    // 2.5 Ensure Geo Files
+    ensure_geo_files(&app_dir).await.map_err(|e| format!("Failed to ensure Geo database files: {}", e))?;
 
     // 3. Generate config
-    let full_config = generate_config(&mode, node_config, user_rules, dns_config, &port_config);
+    let full_config = generate_config(
+        &mode, 
+        node_config, 
+        user_rules, 
+        rule_subs,
+        dns_config, 
+        &port_config,
+        &app_dir
+    );
 
     // 4. Write config to config_path
     let config_str = serde_json::to_string_pretty(&full_config)
@@ -42,9 +55,9 @@ pub async fn start_proxy(
     manager.start(&app, config_path_str).await?;
 
     if mode == "system" {
-        // By default use the mixed port defined in our config, fallback to 2081
-        let mixed_port = port_config.get("mixed").and_then(|v| v.as_u64()).unwrap_or(2081) as u16;
-        let proxy_address = format!("127.0.0.1:{}", mixed_port);
+        // Use the http port defined in our config, fallback to 7890
+        let http_port = port_config.get("http").and_then(|v| v.as_u64()).unwrap_or(7890) as u16;
+        let proxy_address = format!("127.0.0.1:{}", http_port);
         let _ = crate::core::sysproxy::enable_system_proxy(&proxy_address, "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*");
     } else {
         let _ = crate::core::sysproxy::disable_system_proxy();
@@ -89,4 +102,70 @@ pub async fn test_node_latency(node_id: String, server: String, port: u16) -> Re
             Err("Connection timed out".to_string())
         }
     }
+}
+
+fn get_state_path(app: &AppHandle) -> std::path::PathBuf {
+    app.path().app_data_dir().unwrap_or_default().join("proxy_state.json")
+}
+
+#[command]
+pub fn save_proxy_state(app: AppHandle, node_id: String, mode: String) -> Result<(), String> {
+    let path = get_state_path(&app);
+    let state = serde_json::json!({ "active_node_id": node_id, "mode": mode });
+    let content = serde_json::to_string(&state).map_err(|e| e.to_string())?;
+    fs::write(path, content).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[command]
+pub fn get_proxy_state(app: AppHandle) -> Result<Value, String> {
+    let path = get_state_path(&app);
+    if !path.exists() {
+        return Ok(serde_json::json!({ "active_node_id": "", "mode": "rule" }));
+    }
+    let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let state = serde_json::from_str(&content).map_err(|e| e.to_string())?;
+    Ok(state)
+}
+
+async fn ensure_geo_files(app_dir: &std::path::Path) -> Result<(), String> {
+    let geoip_path = app_dir.join("geoip.db");
+    let geosite_path = app_dir.join("geosite.db");
+
+    let client = reqwest::Client::builder()
+        .user_agent("clash-verge/v1.3.8")
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    if !geoip_path.exists() {
+        log::info!("Downloading geoip.db...");
+        let url = "https://github.com/SagerNet/sing-geoip/releases/latest/download/geoip.db";
+        let resp = client.get(url).send().await.map_err(|e| format!("Failed to download geoip.db: {}", e))?;
+        let bytes = resp.bytes().await.map_err(|e| format!("Failed to get geoip bytes: {}", e))?;
+        fs::write(&geoip_path, bytes).map_err(|e| format!("Failed to write geoip.db: {}", e))?;
+        log::info!("geoip.db downloaded.");
+    }
+
+    if !geosite_path.exists() {
+        log::info!("Downloading geosite.db...");
+        let url = "https://github.com/SagerNet/sing-geosite/releases/latest/download/geosite.db";
+        let resp = client.get(url).send().await.map_err(|e| format!("Failed to download geosite.db: {}", e))?;
+        let bytes = resp.bytes().await.map_err(|e| format!("Failed to get geosite bytes: {}", e))?;
+        fs::write(&geosite_path, bytes).map_err(|e| format!("Failed to write geosite.db: {}", e))?;
+        log::info!("geosite.db downloaded.");
+    }
+
+    Ok(())
+}
+
+#[command]
+pub fn get_app_config() -> Result<Value, String> {
+    Ok(serde_json::json!({
+        "default_ports": {
+            "http": 7890,
+            "socks": 7891
+        },
+        "tun_mtu": 9000
+    }))
 }

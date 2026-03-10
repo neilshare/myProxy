@@ -1,12 +1,15 @@
 import { useTranslation } from 'react-i18next';
 import { useProxyStore } from '../../store/proxyStore';
+import { useNodeStore } from '../../store/nodeStore';
 import { useTrafficStore } from '../../store/trafficStore';
 import './Dashboard.css';
 import { Activity, Zap, ShieldCheck } from 'lucide-react';
 
 export default function Dashboard() {
     const { t } = useTranslation();
-    const { mode, setMode, isConnected, activeNode } = useProxyStore();
+    const { mode, setMode, isConnected, activeNodeId } = useProxyStore();
+    const { nodes } = useNodeStore();
+    const activeNode = nodes.find(n => n.id === activeNodeId);
     const { realtime, total } = useTrafficStore();
 
     function formatBytes(bytes: number) {
@@ -53,7 +56,7 @@ export default function Dashboard() {
 
                     <div className="node-info">
                         <span className="label">当前节点: </span>
-                        <span className="value">{activeNode || '未选择或直连'}</span>
+                        <span className="value">{activeNode?.name || '未选择或直连'}</span>
                     </div>
                 </div>
 

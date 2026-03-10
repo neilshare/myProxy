@@ -1,18 +1,26 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useRuleStore, type RouteRule } from '../../store/ruleStore';
-import { Plus, X } from 'lucide-react';
+import { useRuleStore, type RouteRule, type RuleSubscription } from '../../store/ruleStore';
+import { Plus, X, Globe, RefreshCcw, Eye, Loader2 } from 'lucide-react';
+import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './Rules.css';
 
 export default function Rules() {
     const { t } = useTranslation();
-    const { rules, fetchRules, saveRules } = useRuleStore();
-    const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+    const { rules, ruleSubscriptions, fetchRules, saveRules, saveRuleSubscriptions, refreshSubscription, getRuleContent } = useRuleStore();
+    const [isAddDialogOpen, setIsAddDialogOpen] = useState<'rule' | 'sub' | null>(null);
+    const [previewContent, setPreviewContent] = useState<string | null>(null);
+    const [isRefreshing, setIsRefreshing] = useState<string | null>(null); // tag
 
-    // Form state
+    // Rule Form state
     const [newType, setNewType] = useState('domain_suffix');
     const [newMatch, setNewMatch] = useState('');
     const [newPolicy, setNewPolicy] = useState('proxy');
+
+    // Sub Form state
+    const [newSubUrl, setNewSubUrl] = useState('');
+    const [newSubTag, setNewSubTag] = useState('');
 
     useEffect(() => {
         fetchRules();
@@ -20,81 +28,107 @@ export default function Rules() {
 
     const handleAddRule = async () => {
         if (!newMatch.trim()) return;
-
         const newRule: RouteRule = {
-            id: Date.now().toString(), // Simple stable ID
+            id: Date.now().toString(),
             type: newType,
             match: newMatch.trim(),
             policy: newPolicy.toLowerCase(),
         };
-
         await saveRules([...rules, newRule]);
-
         setNewMatch('');
-        setIsAddDialogOpen(false);
+        setIsAddDialogOpen(null);
     };
 
-    const handleDelete = async (id: string) => {
-        const updatedRules = rules.filter(r => r.id !== id);
-        await saveRules(updatedRules);
+    const handleAddSub = async () => {
+        if (!newSubUrl.trim()) return;
+        const newSub: RuleSubscription = {
+            id: Date.now().toString(),
+            tag: newSubTag.trim() || 'Remote Rule',
+            url: newSubUrl.trim(),
+            policy: 'proxy', // Default to proxy for remote rules
+            enabled: true,
+        };
+        await saveRuleSubscriptions([...ruleSubscriptions, newSub]);
+        setNewSubUrl('');
+        setNewSubTag('');
+        setIsAddDialogOpen(null);
+    };
+
+    const handleDeleteRule = async (id: string) => {
+        await saveRules(rules.filter(r => r.id !== id));
+    };
+
+    const handleDeleteSub = async (id: string) => {
+        await saveRuleSubscriptions(ruleSubscriptions.filter(s => s.id !== id));
+    };
+
+    const handleRefresh = async (tag: string, url: string) => {
+        setIsRefreshing(tag);
+        try {
+            await refreshSubscription(tag, url);
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setIsRefreshing(null);
+        }
+    };
+
+    const handleViewContent = async (url: string) => {
+        const content = await getRuleContent(url);
+        setPreviewContent(content);
     };
 
     return (
         <div className="rules-container animate-fade-in">
             <div className="rules-header">
                 <h1>{t('rules.title')}</h1>
-                <button className="add-rule-btn" onClick={() => setIsAddDialogOpen(true)}>
-                    <Plus size={16} />
-                    {t('rules.addRule')}
-                </button>
+                <div className="header-actions">
+                    <button className="add-rule-btn secondary" onClick={() => setIsAddDialogOpen('sub')}>
+                        <Globe size={16} />
+                        {t('rules.addSubscription') || 'Add Rule Sub'}
+                    </button>
+                    <button className="add-rule-btn" onClick={() => setIsAddDialogOpen('rule')}>
+                        <Plus size={16} />
+                        {t('rules.addRule')}
+                    </button>
+                </div>
             </div>
 
-            {isAddDialogOpen && (
-                <div className="dialog-overlay" onClick={() => setIsAddDialogOpen(false)}>
-                    <div className="dialog-content" onClick={e => e.stopPropagation()}>
-                        <div className="dialog-header">
-                            <h3>{t('rules.addCustomRule')}</h3>
-                            <button className="close-btn" onClick={() => setIsAddDialogOpen(false)}>
-                                <X size={20} />
+            {/* Rule Subscriptions Section */}
+            <div className="section-title">{t('rules.ruleSubscriptions') || 'Rule Subscriptions'}</div>
+            <div className="rules-list sub-list">
+                {ruleSubscriptions && ruleSubscriptions.map(sub => (
+                    <div key={sub.id} className="rule-row">
+                        <span className="rule-type">REMOTE</span>
+                        <div className="rule-info-box">
+                            <span className="rule-tag-label">{sub.tag}</span>
+                            <span className="rule-url-hint">{sub.url}</span>
+                        </div>
+                        <span className={`rule-policy ${sub.policy?.toLowerCase() || 'proxy'}`}>{(sub.policy || 'PROXY').toUpperCase()}</span>
+                        <div className="rule-actions horizontal">
+                            <button
+                                className="icon-btn"
+                                onClick={() => handleRefresh(sub.tag, sub.url)}
+                                title="Update"
+                                disabled={isRefreshing === sub.tag}
+                            >
+                                {isRefreshing === sub.tag ? <Loader2 size={16} className="animate-spin" /> : <RefreshCcw size={16} />}
                             </button>
-                        </div>
-                        <div className="dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                            <select
-                                value={newType}
-                                onChange={e => setNewType(e.target.value)}
-                                className="sub-input"
+                            <button
+                                className="icon-btn"
+                                onClick={() => handleViewContent(sub.url)}
+                                title="View Rules"
                             >
-                                <option value="domain_suffix">Domain Suffix (域名后缀)</option>
-                                <option value="domain_keyword">Domain Keyword (域名关键字)</option>
-                                <option value="geosite">Geosite (地理站点)</option>
-                                <option value="geoip">GeoIP (地理IP)</option>
-                                <option value="ip_cidr">IP CIDR (IP网段)</option>
-                            </select>
-                            <input
-                                type="text"
-                                placeholder="Match value (e.g. google.com, cn...)"
-                                value={newMatch}
-                                onChange={e => setNewMatch(e.target.value)}
-                                className="sub-input"
-                            />
-                            <select
-                                value={newPolicy}
-                                onChange={e => setNewPolicy(e.target.value)}
-                                className="sub-input"
-                            >
-                                <option value="proxy">Proxy (代理)</option>
-                                <option value="direct">Direct (直连)</option>
-                                <option value="block">Block (拦截)</option>
-                            </select>
-                        </div>
-                        <div className="dialog-footer">
-                            <button className="btn-cancel" onClick={() => setIsAddDialogOpen(false)}>{t('rules.cancel')}</button>
-                            <button className="btn-ok" onClick={handleAddRule}>{t('rules.confirm')}</button>
+                                <Eye size={16} />
+                            </button>
+                            <button className="danger small" onClick={() => handleDeleteSub(sub.id)}>{t('rules.delete')}</button>
                         </div>
                     </div>
-                </div>
-            )}
+                ))}
+                {ruleSubscriptions.length === 0 && <div className="empty-state">No rule subscriptions</div>}
+            </div>
 
+            <div className="section-title" style={{ marginTop: '20px' }}>{t('rules.customRules') || 'Custom Rules'}</div>
             <div className="rules-list">
                 <div className="rule-table-header">
                     <span>{t('rules.type')}</span>
@@ -108,16 +142,97 @@ export default function Rules() {
                         <span className="rule-match">{rule.match || 'All requests'}</span>
                         <span className={`rule-policy ${rule.policy.toLowerCase()}`}>{rule.policy.toUpperCase()}</span>
                         <div className="rule-actions">
-                            <button className="danger" onClick={() => handleDelete(rule.id)}>{t('rules.delete')}</button>
+                            <button className="danger" onClick={() => handleDeleteRule(rule.id)}>{t('rules.delete')}</button>
                         </div>
                     </div>
                 ))}
                 {(!rules || rules.length === 0) && (
-                    <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                    <div className="empty-state">
                         {t('rules.noRules')}
                     </div>
                 )}
             </div>
+
+            {/* Dialogs */}
+            {isAddDialogOpen === 'rule' && (
+                <div className="dialog-overlay" onClick={() => setIsAddDialogOpen(null)}>
+                    <div className="dialog-content" onClick={e => e.stopPropagation()}>
+                        <div className="dialog-header">
+                            <h3>{t('rules.addCustomRule')}</h3>
+                            <button className="close-btn" onClick={() => setIsAddDialogOpen(null)}><X size={20} /></button>
+                        </div>
+                        <div className="dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <select value={newType} onChange={e => setNewType(e.target.value)} className="sub-input">
+                                <option value="domain_suffix">Domain Suffix</option>
+                                <option value="domain_keyword">Domain Keyword</option>
+                                <option value="geosite">Geosite</option>
+                                <option value="geoip">GeoIP</option>
+                                <option value="ip_cidr">IP CIDR</option>
+                            </select>
+                            <input type="text" placeholder="Match value" value={newMatch} onChange={e => setNewMatch(e.target.value)} className="sub-input" />
+                            <select value={newPolicy} onChange={e => setNewPolicy(e.target.value)} className="sub-input">
+                                <option value="proxy">Proxy</option>
+                                <option value="direct">Direct</option>
+                                <option value="block">Block</option>
+                            </select>
+                        </div>
+                        <div className="dialog-footer">
+                            <button className="btn-cancel" onClick={() => setIsAddDialogOpen(null)}>{t('rules.cancel')}</button>
+                            <button className="btn-ok" onClick={handleAddRule}>{t('rules.confirm')}</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {isAddDialogOpen === 'sub' && (
+                <div className="dialog-overlay" onClick={() => setIsAddDialogOpen(null)}>
+                    <div className="dialog-content" onClick={e => e.stopPropagation()}>
+                        <div className="dialog-header">
+                            <h3>Add Rule Subscription (.srs)</h3>
+                            <button className="close-btn" onClick={() => setIsAddDialogOpen(null)}><X size={20} /></button>
+                        </div>
+                        <div className="dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <input type="text" placeholder="Tag (e.g. ad-block)" value={newSubTag} onChange={e => setNewSubTag(e.target.value)} className="sub-input" />
+                            <input type="text" placeholder="SRS URL (https://...)" value={newSubUrl} onChange={e => setNewSubUrl(e.target.value)} className="sub-input" />
+                        </div>
+                        <div className="dialog-footer">
+                            <button className="btn-cancel" onClick={() => setIsAddDialogOpen(null)}>{t('rules.cancel')}</button>
+                            <button className="btn-ok" onClick={handleAddSub}>{t('rules.confirm')}</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Preview Dialog */}
+            {previewContent !== null && (
+                <div className="dialog-overlay" onClick={() => setPreviewContent(null)}>
+                    <div className="dialog-content large-modal" onClick={e => e.stopPropagation()}>
+                        <div className="dialog-header">
+                            <h3>Rule Content Preview</h3>
+                            <button className="close-btn" onClick={() => setPreviewContent(null)}><X size={20} /></button>
+                        </div>
+                        <div className="dialog-body preview-body">
+                            <SyntaxHighlighter
+                                language={previewContent.trim().startsWith('{') ? 'json' : 'text'}
+                                style={vscDarkPlus}
+                                customStyle={{
+                                    margin: 0,
+                                    height: '100%',
+                                    borderRadius: 0,
+                                    fontSize: '13px'
+                                }}
+                            >
+                                {previewContent}
+                            </SyntaxHighlighter>
+                        </div>
+                        <div className="dialog-footer">
+                            <button className="btn-ok" onClick={() => setPreviewContent(null)}>Close</button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
+
+

@@ -17,17 +17,18 @@ interface NodeState {
     setActiveGroup: (group: string) => void;
     testLatency: (id: string) => Promise<void>;
     addSubscription: (url: string) => Promise<void>;
+    deleteNode: (id: string) => void;
+    addNodeFromUri: (uri: string) => Promise<boolean>;
 }
 
 export const useNodeStore = create<NodeState>((set, get) => ({
     nodes: [],
-    groups: ['All', 'Proxies', 'Direct', 'Reject'],
+    groups: ['All'],
     activeGroup: 'All',
 
     fetchNodes: async () => {
         try {
             const result = await invoke<Node[]>('get_nodes');
-            // Assuming result can be mapped into valid nodes at runtime
             set({ nodes: result || [] });
         } catch (e) {
             console.error('Failed to fetch nodes', e);
@@ -68,7 +69,6 @@ export const useNodeStore = create<NodeState>((set, get) => ({
     addSubscription: async (url) => {
         try {
             await invoke('add_subscription', { url });
-            // Since there's no get() initially in generic setup, let's fetchNodes via standard update
             const result = await invoke<Node[]>('get_nodes');
             set({ nodes: result || [] });
             console.log('Added subscription:', url);
@@ -76,5 +76,42 @@ export const useNodeStore = create<NodeState>((set, get) => ({
             console.error('Failed to add subscription:', e);
             throw e;
         }
-    }
+    },
+
+    deleteNode: async (id) => {
+        try {
+            const proxyStore = (await import('./proxyStore')).useProxyStore.getState();
+            if (proxyStore.activeNodeId === id) {
+                if (proxyStore.isConnected) {
+                    await proxyStore.toggleConnect();
+                }
+                await proxyStore.selectNode('');
+            }
+
+            await invoke('delete_node', { id });
+            set((state) => ({
+                nodes: state.nodes.filter((node) => node.id !== id),
+            }));
+        } catch (e) {
+            console.error('Failed to delete node', e);
+        }
+    },
+
+    addNodeFromUri: async (uri) => {
+        const trimmed = uri.trim();
+        if (trimmed.startsWith('vmess://') || trimmed.startsWith('vless://') ||
+            trimmed.startsWith('ss://') || trimmed.startsWith('trojan://')) {
+            try {
+                await invoke('add_subscription', { url: trimmed });
+                const result = await invoke<Node[]>('get_nodes');
+                set({ nodes: result || [] });
+                return true;
+            } catch (e) {
+                console.error('Failed to add node from URI:', e);
+                return false;
+            }
+        }
+        return false;
+    },
 }));
+

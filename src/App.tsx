@@ -3,6 +3,8 @@ import { HashRouter, Routes, Route } from 'react-router-dom';
 import { AppLayout } from './components/Layout/AppLayout';
 import { useSettingsStore } from './store/settingsStore';
 import { useProxyStore } from './store/proxyStore';
+import { useNodeStore } from './store/nodeStore';
+import { useRuleStore } from './store/ruleStore';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 import Dashboard from './pages/Dashboard';
@@ -14,7 +16,18 @@ import Settings from './pages/Settings';
 
 export default function App() {
   const theme = useSettingsStore(s => s.theme);
-  const setMode = useProxyStore(s => s.setMode);
+  const { setMode, fetchProxyState } = useProxyStore();
+  const fetchNodes = useNodeStore(s => s.fetchNodes);
+  const fetchRules = useRuleStore(s => s.fetchRules);
+
+  useEffect(() => {
+    const initData = async () => {
+      await fetchProxyState();
+      await fetchNodes();
+      await fetchRules();
+    };
+    initData();
+  }, [fetchProxyState, fetchNodes, fetchRules]);
 
   useEffect(() => {
     if (theme === 'system') {

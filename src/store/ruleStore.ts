@@ -8,19 +8,33 @@ export interface RouteRule {
     policy: string;
 }
 
+export interface RuleSubscription {
+    id: string;
+    tag: string;
+    url: string;
+    policy: string;
+    enabled: boolean;
+}
+
 interface RuleState {
     rules: RouteRule[];
+    ruleSubscriptions: RuleSubscription[];
     fetchRules: () => Promise<void>;
     saveRules: (rules: RouteRule[]) => Promise<void>;
+    saveRuleSubscriptions: (subs: RuleSubscription[]) => Promise<void>;
+    refreshSubscription: (tag: string, url: string) => Promise<void>;
+    getRuleContent: (url: string) => Promise<string>;
 }
 
 export const useRuleStore = create<RuleState>((set) => ({
     rules: [],
+    ruleSubscriptions: [],
 
     fetchRules: async () => {
         try {
             const rules: RouteRule[] = await invoke('get_rules');
-            set({ rules: rules || [] });
+            const subs = await invoke<RuleSubscription[]>('get_rule_subscriptions').catch(() => [] as RuleSubscription[]);
+            set({ rules: rules || [], ruleSubscriptions: subs || [] });
         } catch (e) {
             console.error('Failed to fetch rules', e);
         }
@@ -33,6 +47,34 @@ export const useRuleStore = create<RuleState>((set) => ({
         } catch (e) {
             console.error('Failed to save rules', e);
             throw e;
+        }
+    },
+
+    saveRuleSubscriptions: async (newSubs) => {
+        try {
+            await invoke('save_rule_subscriptions', { subscriptions: newSubs });
+            set({ ruleSubscriptions: newSubs });
+        } catch (e) {
+            console.error('Failed to save rule subscriptions', e);
+            throw e;
+        }
+    },
+
+    refreshSubscription: async (tag, url) => {
+        try {
+            await invoke('refresh_rule_subscription', { tag, url });
+        } catch (e) {
+            console.error('Failed to refresh rule subscription', e);
+            throw e;
+        }
+    },
+
+    getRuleContent: async (url) => {
+        try {
+            return await invoke<string>('get_rule_set_content', { url });
+        } catch (e: any) {
+            console.error('Failed to get rule content', e);
+            return `Error: ${e.toString()}`;
         }
     },
 }));

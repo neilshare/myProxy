@@ -1,113 +1,149 @@
-# myProxy - Windows 网络代理客户端
+# 🛡️ myProxy
 
-`myProxy` 是一款基于 Tauri v2 和 React 构建的高性能 Windows 网络代理客户端。它集成 `sing-box` 核心，提供极简且现代化的用户界面，支持多种代理模式和高级系统集成。
+[中文](#-中文) | [English](#-english)
 
 ---
 
-## 核心功能
+## 🇨🇳 中文
 
-- **多模式支持**:
-  - **系统代理 (System Proxy)**: 自动配置 Windows 系统 HTTP/HTTPS 代理。
-  - **TUN 模式**: 基于虚拟网卡的全局代理，支持所有应用程序（需管理员权限）。
-  - **直连模式 (Direct)**: 一键关闭代理，恢复原生网络。
-- **现代化 UI/UX**:
-  - 沉浸式深色模式界面，采用玻璃拟物化设计。
-  - 基于 `recharts` 的实时流量图表。
-  - 响应式导航，包含 概览、代理、规则、日志、流量 和 设置 页面。
-- **高级系统集成**:
-  - **系统托盘快捷操作**: 无需打开窗口，直接右键托盘图标即可快速切换代理模式。
-  - **开机自启动**: 支持在设置中开启静默开机自启动。
-  - **实时延迟测试**: 使用 Rust 原生探测技术，动态检测节点的真实 TCP 连通性。
-  - **自动 UAC 权限**: 内置管理员权限申请逻辑，确保 TUN 模式驱动正常安装与运行。
-- **灵活的配置管理**:
-  - 支持主流订阅格式解析 (Clash YAML, V2Ray Base64, sing-box JSON)。
-  - 自定义分流规则，包含域名关键字、后缀、GeoSite 和 GeoIP。
-  - 内建 DNS 优化，支持 DoH/DoT 及 CN 流量分流。
+一款基于 **Tauri v2** 和 **sing-box** 核心的高端跨平台代理客户端。专为性能、视觉优雅和极致稳定性而设计。
 
-## 技术栈
+![主界面截图](https://raw.githubusercontent.com/username/myProxy/main/assets/preview.png) *(占位符：请替换为实际链接)*
 
-- **后端**: Rust + [Tauri v2](https://v2.tauri.app/)
-  - 使用 `sidecar` 模式集成 [sing-box](https://github.com/SagerNet/sing-box) 核心。
-  - `winreg` 注册表操作实现系统级设置。
-- **前端**: React 19 + TypeScript + Vite
-  - **状态管理**: Zustand (持久化存储用户偏好)。
-  - **UI 库**: Lucide Icons + Tailwind-like CSS Modules.
-  - **国际化**: i18next (支持中英文)。
+### ✨ 核心特性
 
-## 开发与编译
+- **🚀 性能优先**：采用 Rust 和 sing-box 构建，确保极低资源占用与高吞吐量。
+- **🎨 Amber-OLED UI**：高对比度、高端深色主题，配合流体动画与专业字形（Fira Code/Sans）。
+- **📡 全协议支持**：支持 VMess, VLESS, Shadowsocks 和 Trojan 协议。
+- **🛡️ 强大路由**：支持远程 SRS/YAML 订阅，内置高优先级 DNS 逻辑。
+- **📊 实时监控**：实时流量分析图表与直接调取引擎核心的日志流。
+- **📦 零配置存储**：数据自动持久化保存于系统标准 AppData 目录。
 
-### 环境准备
-- [Rust](https://www.rust-lang.org/tools/install) (stable)
-- [Node.js](https://nodejs.org/) (v18+)
-- `sing-box.exe` (需放入 `src-tauri/bin/` 目录)
+### 🛠️ 技术栈
 
-### 运行开发环境
-```bash
-npm install
-npm run tauri dev
-```
+- **核心引擎**：[sing-box](https://github.com/SagerNet/sing-box)
+- **框架**：[Tauri v2](https://tauri.app/)
+- **前端**：React 19 + TypeScript + Zustand
+- **图形**：Lucide Icons + Recharts
+- **样式**：Modern CSS3 (Glassmorphism / CSS Variables)
 
-### 构建生产包
+### 🚀 快速上手
+
+#### 前置要求
+- [Rust](https://www.rust-lang.org/tools/install)
+- [Node.js](https://nodejs.org/) (v20+)
+- [pnpm](https://pnpm.io/) (推荐) 或 npm
+
+#### 开发调试
+1. 克隆仓库:
+   ```bash
+   git clone https://github.com/CST/myProxy.git
+   cd myProxy
+   ```
+2. 安装依赖:
+   ```bash
+   npm install
+   ```
+3. 启动开发模式:
+   ```bash
+   npm run tauri dev
+   ```
+
+#### 生成发布版本
+生成优化后的安装包 (Windows 下为 EXE/MSI):
 ```bash
 npm run tauri build
 ```
-构建产物位于 `src-tauri/target/release/bundle/`。
+
+### 📁 项目结构
+
+```text
+myProxy/
+├── src-tauri/          # Rust 后端 (Tauri)
+│   ├── src/
+│   │   ├── commands/   # Tauri API 处理器
+│   │   ├── core/       # 引擎逻辑 (sing-box 管理器, 配置生成)
+│   │   └── lib.rs      # 应用入口与命令注册
+│   └── tauri.conf.json # 构建与权限配置
+├── src/                # React 前端
+│   ├── components/     # 可复用 UI 组件
+│   ├── pages/          # 页面 (仪表盘, 代理, 日志)
+│   ├── store/          # Zustand 状态管理 (逻辑与同步)
+│   └── styles/         # 全局主题与设计令牌
+└── package.json        # 前端脚本与依赖
+```
+
+### 🔐 安全与稳定
+
+- **路径脱敏**：自动过滤规则标签，防范目录穿越攻击。
+- **内存保护**：1000 行日志硬上限，确保系统内存永不溢出。
+- **局部隔离**：核心监听地址默认为 `127.0.0.1`，保障隐私。
 
 ---
 
-# myProxy - Windows Network Proxy Client
+## 🇺🇸 English
 
-`myProxy` is a high-performance Windows network proxy client built with Tauri v2 and React. Integrating the `sing-box` core, it provides a minimalist and modern user interface with support for multiple proxy modes and deep system integration.
+A premium, cross-platform proxy client powered by **Tauri v2** and **sing-box**. Designed for performance, visual elegance, and uncompromising stability.
 
-## Key Features
+### ✨ Key Features
 
-- **Multi-Mode Support**:
-  - **System Proxy**: Automatically configures Windows system HTTP/HTTPS proxy settings.
-  - **TUN Mode**: Global proxying based on a virtual network interface, supporting all applications (requires admin privileges).
-  - **Direct Mode**: Instantly disable proxies and restore native networking.
-- **Modern UI/UX**:
-  - Immersive dark mode interface with glassmorphism design.
-  - Real-time traffic visualization powered by `recharts`.
-  - Responsive navigation including Dashboard, Proxies, Rules, Logs, Traffic, and Settings.
-- **Advanced System Integration**:
-  - **System Tray Shortcuts**: Quickly switch proxy modes via right-click on the tray icon without opening the main window.
-  - **Auto-Start**: Support for silent auto-start on system boot, configurable in settings.
-  - **Real-Time Latency Testing**: Rust-native probing technology for accurate TCP connection testing.
-  - **Automatic UAC Elevation**: Built-in logic to request administrator privileges for seamless TUN driver management.
-- **Flexible Configuration Management**:
-  - Support for popular subscription formats (Clash YAML, V2Ray Base64, sing-box JSON).
-  - Customizable routing rules including domain keywords, suffixes, GeoSite, and GeoIP.
-  - Built-in DNS optimization with support for DoH/DoT and CN traffic routing.
+- **🚀 Performance-First**: Built with Rust and sing-box for minimal overhead and maximum throughput.
+- **🎨 Amber-OLED UI**: High-contrast, premium dark theme with fluid animations and professional typography (Fira Code/Sans).
+- **📡 Universal Protocols**: Support for VMess, VLESS, Shadowsocks, and Trojan.
+- **🛡️ Robust Routing**: Remote SRS/YAML subscription support with high-priority DNS logic.
+- **📊 Live Monitoring**: Real-time traffic analytics and direct-stream engine logs.
+- **📦 Zero-Config Storage**: Automatic data persistence in standard system directories.
 
-## Tech Stack
+### 🛠️ Tech Stack
 
-- **Backend**: Rust + [Tauri v2](https://v2.tauri.app/)
-  - Integrates [sing-box](https://github.com/SagerNet/sing-box) core via the `sidecar` pattern.
-  - `winreg` for system-level registry manipulations.
-- **Frontend**: React 19 + TypeScript + Vite
-  - **State Management**: Zustand (with persistent storage for user preferences).
-  - **UI Components**: Lucide Icons + custom polished CSS.
-  - **I18n**: i18next (English & Chinese support).
+- **Core Engine**: [sing-box](https://github.com/SagerNet/sing-box)
+- **Framework**: [Tauri v2](https://tauri.app/)
+- **Frontend**: React 19 + TypeScript + Zustand
+- **Graphics**: Lucide Icons + Recharts
+- **Styling**: Modern CSS3 (Glassmorphism / CSS Variables)
 
-## Development & Build
+### 🚀 Getting Started
 
-### Prerequisites
-- [Rust](https://www.rust-lang.org/tools/install) (stable)
-- [Node.js](https://nodejs.org/) (v18+)
-- `sing-box.exe` (placed in the `src-tauri/bin/` directory)
+#### Prerequisites
+- [Rust](https://www.rust-lang.org/tools/install)
+- [Node.js](https://nodejs.org/) (v20+)
+- [pnpm](https://pnpm.io/) (Recommended) or npm
 
-### Running in Dev Mode
-```bash
-npm install
-npm run tauri dev
-```
+#### Development
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/CST/myProxy.git
+   cd myProxy
+   ```
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Run in development mode:
+   ```bash
+   npm run tauri dev
+   ```
 
-### Building for Production
+#### Production Build
+To generate the optimized installer (EXE/MSI on Windows):
 ```bash
 npm run tauri build
 ```
-The build outputs are located in `src-tauri/target/release/bundle/`.
 
----
+### 📁 Project Structure
 
-**Author**: Neil Z
+```text
+myProxy/
+├── src-tauri/          # Rust Backend (Tauri)
+├── src/                # React Frontend
+└── package.json        # Frontend Scripts & Dependencies
+```
+
+### 🔐 Security & Safety
+
+- **Path Sanitization**: Automatic protection against directory traversal in rule tags.
+- **Isolated Buffers**: 1000-line log cap to ensure system memory is never exhausted.
+- **Local Isolation**: Core listeners default to `127.0.0.1` for maximum privacy.
+
+## 📄 License
+This project is licensed under the MIT License.

@@ -10,14 +10,24 @@
 }
 
 body {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-body), system-ui, -apple-system, sans-serif;
     background-color: var(--bg-primary);
     color: var(--text-main);
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
-    /* App layout handles scroll */
 }
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+    font-family: var(--font-heading);
+    font-weight: 600;
+}
+
 
 a {
     color: var(--color-primary);

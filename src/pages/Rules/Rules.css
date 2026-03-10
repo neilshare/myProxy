@@ -88,6 +88,10 @@
     gap: 8px;
 }
 
+.rule-actions.horizontal {
+    justify-content: flex-end;
+}
+
 .rule-actions button {
     color: var(--text-muted);
     font-size: 12px;
@@ -99,4 +103,92 @@
 
 .rule-actions button.danger:hover {
     color: var(--color-danger);
+}
+
+.icon-btn {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px;
+    border-radius: 6px;
+    transition: all 0.2s;
+}
+
+.icon-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--color-primary);
+}
+
+.icon-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.rule-info-box {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow: hidden;
+}
+
+.rule-tag-label {
+    font-weight: 600;
+    color: var(--text-main);
+}
+
+.rule-url-hint {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.large-modal {
+    width: 80% !important;
+    max-width: 900px !important;
+    height: 80vh;
+}
+
+.large-modal .dialog-body {
+    flex: 1;
+    overflow: hidden;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.preview-body>span {
+    flex: 1;
+    height: 100%;
+}
+
+.code-preview {
+    margin: 0;
+    padding: 20px;
+    background: #1e1e1e !important;
+    color: #d4d4d4;
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    height: 100%;
+    overflow: auto;
+}
+
+
+.animate-spin {
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    from {
+        transform: rotate(0deg);
+    }
+
+    to {
+        transform: rotate(360deg);
+    }
 }
