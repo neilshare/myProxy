@@ -1,0 +1,50 @@
+{
+    "nav": {
+        "dashboard": "Dashboard",
+        "proxies": "Proxies",
+        "rules": "Rules",
+        "logs": "Logs",
+        "traffic": "Traffic",
+        "settings": "Settings"
+    },
+    "dashboard": {
+        "title": "Dashboard",
+        "mode": "Proxy Mode",
+        "modeOff": "Off",
+        "modeSystem": "System Proxy",
+        "modeTun": "TUN Mode"
+    },
+    "settings": {
+        "title": "Settings",
+        "appearance": "Appearance",
+        "theme": "Theme",
+        "themeLight": "Light",
+        "themeDark": "Dark",
+        "themeSystem": "System",
+        "language": "Language",
+        "autoStart": "Launch on Startup",
+        "proxy": "Proxy Configuration",
+        "remoteDns": "Remote DNS (DoH/DoT)",
+        "localDns": "Local DNS (Domestic)",
+        "socksPort": "SOCKS5 Port",
+        "mixedPort": "Mixed Port (HTTP/SOCKS)",
+        "allowLan": "Allow LAN connections",
+        "advanced": "Advanced",
+        "rawConfig": "Raw Configuration",
+        "viewEditConfig": "View / Edit Config",
+        "saveConfig": "Save Settings"
+    },
+    "rules": {
+        "title": "Routing Rules",
+        "addRule": "Add Rule",
+        "addCustomRule": "Add Custom Rule",
+        "type": "Type",
+        "match": "Match",
+        "policy": "Policy",
+        "actions": "Actions",
+        "cancel": "Cancel",
+        "confirm": "Confirm",
+        "delete": "Delete",
+        "noRules": "No custom rules currently set."
+    }
+}

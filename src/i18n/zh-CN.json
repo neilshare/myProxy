@@ -1,0 +1,50 @@
+{
+    "nav": {
+        "dashboard": "概览",
+        "proxies": "代理",
+        "rules": "规则",
+        "logs": "日志",
+        "traffic": "流量",
+        "settings": "设置"
+    },
+    "dashboard": {
+        "title": "概览",
+        "mode": "代理模式",
+        "modeOff": "关闭",
+        "modeSystem": "系统代理",
+        "modeTun": "TUN 模式"
+    },
+    "settings": {
+        "title": "设置",
+        "appearance": "外观",
+        "theme": "主题",
+        "themeLight": "浅色",
+        "themeDark": "深色",
+        "themeSystem": "跟随系统",
+        "language": "语言",
+        "autoStart": "开机自动启动",
+        "proxy": "代理配置",
+        "remoteDns": "远程 DNS (DoH/DoT)",
+        "localDns": "本地 DNS (直连)",
+        "socksPort": "SOCKS5 端口",
+        "mixedPort": "混合端口 (HTTP/SOCKS)",
+        "allowLan": "允许局域网连接",
+        "advanced": "高级设置",
+        "rawConfig": "原始配置",
+        "viewEditConfig": "查看 / 编辑配置",
+        "saveConfig": "保存配置"
+    },
+    "rules": {
+        "title": "Rules 分流规则",
+        "addRule": "添加规则",
+        "addCustomRule": "添加自定义规则",
+        "type": "类型",
+        "match": "匹配模式",
+        "policy": "策略",
+        "actions": "操作",
+        "cancel": "取消",
+        "confirm": "确定",
+        "delete": "删除",
+        "noRules": "当前没有自定义规则"
+    }
+}

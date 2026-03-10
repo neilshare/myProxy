@@ -1,0 +1,51 @@
+.status-bar {
+    height: 28px;
+    background-color: var(--bg-card);
+    border-top: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    font-size: 12px;
+    color: var(--text-muted);
+    z-index: 10;
+}
+
+.status-left,
+.status-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.status-indicator {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+
+.status-indicator.success {
+    background-color: var(--color-success);
+}
+
+.status-indicator.warning {
+    background-color: var(--color-warning);
+}
+
+.status-indicator.danger {
+    background-color: var(--color-danger);
+}
+
+.status-indicator.off {
+    background-color: var(--text-muted);
+}
+
+.speed-info {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.text-muted {
+    color: var(--text-muted);
+}
