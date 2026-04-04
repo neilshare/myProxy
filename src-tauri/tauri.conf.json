@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "myProxy",
   "version": "0.1.0",
-  "identifier": "com.myproxy.app",
+  "identifier": "com.myproxy.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -35,6 +35,9 @@
     ],
     "externalBin": [
       "bin/sing-box"
+    ],
+    "resources": [
+      "resources/config/*"
     ]
   },
   "plugins": {

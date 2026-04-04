@@ -14,6 +14,7 @@ interface SettingsState {
     mixedPort: number;
     allowLan: boolean;
     autoStart: boolean;
+    maxLogEntries: number;
     setTheme: (theme: Theme) => void;
     setLanguage: (lang: string) => void;
     setDnsRemote: (dns: string) => void;
@@ -22,6 +23,7 @@ interface SettingsState {
     setMixedPort: (port: number) => void;
     setAllowLan: (allow: boolean) => void;
     setAutoStart: (autoStart: boolean) => void;
+    setMaxLogEntries: (maxEntries: number) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -35,6 +37,7 @@ export const useSettingsStore = create<SettingsState>()(
             mixedPort: 2081,
             allowLan: true,
             autoStart: false,
+            maxLogEntries: 1000,
             setTheme: (theme) => set({ theme }),
             setLanguage: (language) => {
                 i18n.changeLanguage(language);
@@ -49,6 +52,7 @@ export const useSettingsStore = create<SettingsState>()(
                 set({ autoStart });
                 invoke('set_auto_start', { enable: autoStart }).catch(console.error);
             },
+            setMaxLogEntries: (maxLogEntries) => set({ maxLogEntries }),
         }),
         {
             name: 'myproxy-settings-storage',

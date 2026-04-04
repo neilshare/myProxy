@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRuleStore, type RouteRule, type RuleSubscription } from '../../store/ruleStore';
+import { useProxyStore } from '../../store/proxyStore';
 import { Plus, X, Globe, RefreshCcw, Eye, Loader2 } from 'lucide-react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
@@ -9,6 +10,7 @@ import './Rules.css';
 export default function Rules() {
     const { t } = useTranslation();
     const { rules, ruleSubscriptions, fetchRules, saveRules, saveRuleSubscriptions, refreshSubscription, getRuleContent } = useRuleStore();
+    const { globalProxy, toggleGlobalProxy } = useProxyStore();
     const [isAddDialogOpen, setIsAddDialogOpen] = useState<'rule' | 'sub' | null>(null);
     const [previewContent, setPreviewContent] = useState<string | null>(null);
     const [isRefreshing, setIsRefreshing] = useState<string | null>(null); // tag
@@ -83,6 +85,14 @@ export default function Rules() {
             <div className="rules-header">
                 <h1>{t('rules.title')}</h1>
                 <div className="header-actions">
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginRight: '16px', cursor: 'pointer' }}>
+                        <input 
+                            type="checkbox" 
+                            checked={globalProxy} 
+                            onChange={(e) => toggleGlobalProxy(e.target.checked)} 
+                        />
+                        <span style={{ fontSize: '14px', fontWeight: 500 }}>Global Proxy</span>
+                    </label>
                     <button className="add-rule-btn secondary" onClick={() => setIsAddDialogOpen('sub')}>
                         <Globe size={16} />
                         {t('rules.addSubscription') || 'Add Rule Sub'}

@@ -1,0 +1,116 @@
+{
+  "dns": {
+    "final": "global-dns",
+    "rules": [
+      {
+        "domain": ["example.com"],
+        "server": "cn-dns"
+      }
+    ],
+    "servers": [
+      {
+        "address": "223.5.5.5",
+        "detour": "direct",
+        "tag": "cn-dns"
+      },
+      {
+        "address": "8.8.8.8",
+        "detour": "proxy",
+        "tag": "global-dns"
+      }
+    ]
+  },
+  "experimental": {
+    "clash_api": {
+      "external_controller": "127.0.0.1:9090",
+      "store_selected": false
+    }
+  },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 7890,
+      "sniff": true,
+      "sniff_override_destination": true,
+      "tag": "http-in",
+      "type": "http"
+    },
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 7891,
+      "sniff": true,
+      "sniff_override_destination": true,
+      "tag": "socks-in",
+      "type": "socks"
+    }
+  ],
+  "log": {
+    "level": "info",
+    "output": "box.log",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "alter_id": 0,
+      "security": "auto",
+      "server": "server.example.com",
+      "server_port": 443,
+      "tag": "proxy",
+      "tls": {
+        "enabled": true,
+        "server_name": "server.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "server.example.com"
+        },
+        "path": "/v2ray-path",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "tag": "direct",
+      "type": "direct"
+    },
+    {
+      "tag": "block",
+      "type": "block"
+    },
+    {
+      "tag": "dns-out",
+      "type": "dns"
+    }
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "final": "proxy",
+    "geoip": {
+      "download_detour": "direct",
+      "download_url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip.srs",
+      "path": "geoip.db"
+    },
+    "geosite": {
+      "download_detour": "direct",
+      "download_url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite.srs",
+      "path": "geosite.db"
+    },
+    "rule_set": [],
+    "rules": [
+      {
+        "outbound": "dns-out",
+        "protocol": "dns"
+      },
+      {
+        "domain": ["example.com"],
+        "port": [443],
+        "outbound": "direct"
+      }
+    ]
+  }
+}

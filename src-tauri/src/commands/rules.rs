@@ -5,8 +5,8 @@ use std::fs;
 // Secure and stable wrapper for getting user-defined routing rules from disk
 #[command]
 pub fn get_rules(app: AppHandle) -> Result<Vec<Value>, String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|_| "Failed to get app data dir".to_string())?;
+    let app_dir = app.path().app_config_dir()
+        .map_err(|_| "Failed to get config dir".to_string())?;
 
     let rules_path = app_dir.join("rules.json");
     if !rules_path.exists() {
@@ -31,12 +31,12 @@ pub fn get_rules(app: AppHandle) -> Result<Vec<Value>, String> {
 // Persist user-defined routing rules to disk safely
 #[command]
 pub fn save_rules(app: AppHandle, rules: Vec<Value>) -> Result<(), String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|_| "Failed to get app data dir".to_string())?;
+    let app_dir = app.path().app_config_dir()
+        .map_err(|_| "Failed to get config dir".to_string())?;
 
     if !app_dir.exists() {
         fs::create_dir_all(&app_dir)
-            .map_err(|e| format!("Failed to create app data dir: {}", e))?;
+            .map_err(|e| format!("Failed to create executable dir: {}", e))?;
     }
 
     let rules_path = app_dir.join("rules.json");
@@ -51,8 +51,8 @@ pub fn save_rules(app: AppHandle, rules: Vec<Value>) -> Result<(), String> {
 }
 #[command]
 pub fn get_rule_subscriptions(app: AppHandle) -> Result<Vec<Value>, String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|_| "Failed to get app data dir".to_string())?;
+    let app_dir = app.path().app_config_dir()
+        .map_err(|_| "Failed to get config dir".to_string())?;
 
     let path = app_dir.join("rule_subscriptions.json");
     if !path.exists() {
@@ -96,8 +96,8 @@ pub fn get_rule_subscriptions(app: AppHandle) -> Result<Vec<Value>, String> {
 
 #[command]
 pub fn save_rule_subscriptions(app: AppHandle, subscriptions: Vec<Value>) -> Result<(), String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|_| "Failed to get app data dir".to_string())?;
+    let app_dir = app.path().app_config_dir()
+        .map_err(|_| "Failed to get config dir".to_string())?;
 
     if !app_dir.exists() {
         let _ = fs::create_dir_all(&app_dir);
@@ -114,8 +114,8 @@ pub fn save_rule_subscriptions(app: AppHandle, subscriptions: Vec<Value>) -> Res
 }
 #[command]
 pub async fn refresh_rule_subscription(app: AppHandle, tag: String, url: String) -> Result<(), String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|_| "Failed to get app data dir".to_string())?;
+    let app_dir = app.path().app_config_dir()
+        .map_err(|_| "Failed to get config dir".to_string())?;
     
     let cache_dir = app_dir.join("rule_cache");
     if !cache_dir.exists() {

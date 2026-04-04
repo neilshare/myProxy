@@ -1,11 +1,13 @@
 use serde_json::{json, Value};
 use base64::{engine::general_purpose, Engine as _};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Fetch subscription text from URL
+/// R-5: Fetch subscription text from URL with timeout and size limit
 pub async fn fetch_subscription(url: &str) -> Result<String, String> {
     let client = reqwest::Client::builder()
-        .user_agent("clash-verge/v1.3.8") // Use a common proxy client user agent
+        .user_agent("clash-verge/v1.3.8")
+        .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -15,64 +17,89 @@ pub async fn fetch_subscription(url: &str) -> Result<String, String> {
         return Err(format!("Server returned error: {}", response.status()));
     }
 
+    // R-5: Check Content-Length before downloading (10MB limit)
+    if let Some(len) = response.content_length() {
+        if len > 10 * 1024 * 1024 {
+            return Err(format!("订阅内容过大 ({:.1}MB)，上限为10MB", len as f64 / 1024.0 / 1024.0));
+        }
+    }
+
     let text = response.text().await.map_err(|e| e.to_string())?;
     Ok(text)
 }
 
+/// I-6: Atomic counter to ensure unique IDs within a parse run
+static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
+
 fn generate_id() -> String {
     let start = SystemTime::now();
     let since_the_epoch = start.duration_since(UNIX_EPOCH).unwrap();
-    format!("{:x}", since_the_epoch.as_micros())
+    let counter = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{:x}-{:x}", since_the_epoch.as_micros(), counter)
 }
 
 /// Parse subscription text into a list of generic node definitions
 pub fn parse_subscription(content: &str) -> Vec<Value> {
     let mut nodes = Vec::new();
     
+    log::info!("Starting subscription parsing (content length: {})", content.len());
+
     // Improve Base64 robustness by removing all whitespace/newlines
     let trimmed_content = content.chars().filter(|c| !c.is_whitespace()).collect::<String>();
     let decoded_content = if let Ok(bytes) = general_purpose::STANDARD.decode(&trimmed_content) {
-        String::from_utf8(bytes).unwrap_or_else(|_| content.to_string())
+        log::debug!("Successfully decoded subscription via Standard Base64");
+        String::from_utf8(bytes).unwrap_or_else(|e| {
+            log::warn!("Base64 decoded bytes are not valid UTF-8: {}", e);
+            content.to_string()
+        })
+    } else if let Ok(bytes) = general_purpose::URL_SAFE.decode(&trimmed_content) {
+        log::debug!("Successfully decoded subscription via URL-safe Base64");
+        String::from_utf8(bytes).unwrap_or_else(|e| {
+            log::warn!("Base64 decoded bytes are not valid UTF-8: {}", e);
+            content.to_string()
+        })
     } else {
+        log::debug!("Subscription content does not appear to be Base64 encoded or decoding failed, treating as raw");
         content.to_string()
     };
 
     // 1. Check if it's a sing-box JSON (directly has 'outbounds')
-    if let Ok(json_val) = serde_json::from_str::<Value>(content.trim()) {
-        if let Some(outbounds) = json_val.get("outbounds").and_then(|o| o.as_array()) {
-            for outbound in outbounds {
-                if let Some(tag) = outbound["tag"].as_str() {
-                    nodes.push(json!({
-                        "id": generate_id(),
-                        "name": tag,
-                        "type": outbound["type"].as_str().unwrap_or("unknown"),
-                        "config": outbound.clone()
-                    }));
+    if content.trim().starts_with('{') {
+        if let Ok(json_val) = serde_json::from_str::<Value>(content.trim()) {
+            if let Some(outbounds) = json_val.get("outbounds").and_then(|o| o.as_array()) {
+                log::info!("Detected sing-box JSON format with {} outbounds", outbounds.len());
+                for outbound in outbounds {
+                    if let Some(tag) = outbound["tag"].as_str() {
+                        nodes.push(json!({
+                            "id": generate_id(),
+                            "name": tag,
+                            "type": outbound["type"].as_str().unwrap_or("unknown"),
+                            "config": outbound.clone()
+                        }));
+                    }
                 }
+                if !nodes.is_empty() { return nodes; }
             }
-            if !nodes.is_empty() { return nodes; }
         }
     }
 
     // 2. Iterate lines for URI schemes
+    let mut line_count = 0;
     for line in decoded_content.lines() {
+        line_count += 1;
         let line = line.trim();
         if line.is_empty() { continue; }
         
         if line.starts_with("vmess://") {
             let encoded_part = &line[8..];
-            // Remove any trailing path items if present (e.g. #name)
-            let b64_str = encoded_part.split('#').next().unwrap_or("").trim();
+            let b64_raw = encoded_part.split('#').next().unwrap_or("").trim();
+            let b64_str = b64_raw.chars().filter(|c| !c.is_whitespace()).collect::<String>();
             
-            // Try standard base64 first
-            let mut decode_res = general_purpose::STANDARD.decode(b64_str);
-            
-            // If failed, try URL-safe base64
+            let mut decode_res = general_purpose::STANDARD.decode(&b64_str);
             if decode_res.is_err() {
-                decode_res = general_purpose::URL_SAFE.decode(b64_str);
+                decode_res = general_purpose::URL_SAFE.decode(&b64_str);
             }
 
-            // If still failed, try padding manually if length is not multiple of 4
             if decode_res.is_err() {
                  let padded = match b64_str.len() % 4 {
                     2 => format!("{}==", b64_str),
@@ -91,7 +118,6 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                         let name = parsed["ps"].as_str().unwrap_or("Vmess Node").to_string();
                         let server = parsed["add"].as_str().unwrap_or("127.0.0.1");
                         
-                        // Handle port as string or number
                         let port = if let Some(p) = parsed["port"].as_u64() {
                             p as u16
                         } else {
@@ -109,7 +135,6 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                         let net = parsed["net"].as_str().unwrap_or("none");
                         let tls = parsed["tls"].as_str().unwrap_or("");
 
-                        // Map to sing-box outbound config format
                         let mut singbox_config = json!({
                             "type": "vmess",
                             "tag": name,
@@ -120,7 +145,6 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                             "alter_id": alter_id,
                         });
 
-                        // Transport: WebSocket
                         if net == "ws" {
                             singbox_config["transport"] = json!({
                                 "type": "ws",
@@ -131,9 +155,8 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                             });
                         }
 
-                        // TLS Settings
                         if tls == "tls" {
-                            singbox_config["tls"] = json!({
+                            let mut tls_config = json!({
                                 "enabled": true,
                                 "server_name": parsed["sni"].as_str().unwrap_or(parsed["host"].as_str().unwrap_or("")),
                                 "utls": {
@@ -141,6 +164,20 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                                     "fingerprint": parsed["fp"].as_str().unwrap_or("chrome")
                                 }
                             });
+
+                            let insecure = if let Some(i) = parsed["insecure"].as_str() {
+                                i == "1" || i == "true"
+                            } else if let Some(i) = parsed["insecure"].as_i64() {
+                                i == 1
+                            } else {
+                                parsed["insecure"].as_bool().unwrap_or(false)
+                            };
+
+                            if insecure {
+                                tls_config["insecure"] = json!(true);
+                            }
+
+                            singbox_config["tls"] = tls_config;
                         }
 
                         nodes.push(json!({
@@ -149,27 +186,102 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                             "type": "vmess",
                             "config": singbox_config
                         }));
+                    } else {
+                        log::warn!("Line {}: Failed to parse vmess JSON: {}", line_count, vmess_json);
                     }
+                } else {
+                    log::warn!("Line {}: Base64 decoded vmess data is not UTF-8", line_count);
                 }
+            } else {
+                log::warn!("Line {}: Failed to decode Base64 for vmess URI", line_count);
             }
         } else if line.starts_with("vless://") {
-            let parts: Vec<&str> = line[8..].split('@').collect();
-            if parts.len() == 2 {
-                let uuid = parts[0];
-                let remain: Vec<&str> = parts[1].split(':').collect();
-                if remain.len() > 1 {
-                    let host = remain[0];
-                    let port_and_name: Vec<&str> = remain[1].split('#').collect();
-                    let port = port_and_name[0].parse::<u16>().unwrap_or(443);
-                    let name = if port_and_name.len() > 1 { port_and_name[1] } else { "Vless Node" };
+            let remaining = &line[8..];
+            let parts: Vec<&str> = remaining.split('#').collect();
+            let name = if parts.len() > 1 { 
+                urlencoding::decode(parts[1]).map(|s| s.into_owned()).unwrap_or(parts[1].to_string())
+            } else { 
+                "Vless Node".to_string() 
+            };
 
-                    let singbox_config = json!({
+            let core_parts: Vec<&str> = parts[0].split('@').collect();
+            if core_parts.len() == 2 {
+                let uuid = core_parts[0];
+                let addr_query: Vec<&str> = core_parts[1].split('?').collect();
+                let addr_parts: Vec<&str> = addr_query[0].split(':').collect();
+                
+                if addr_parts.len() == 2 {
+                    let server = addr_parts[0];
+                    let port = addr_parts[1].parse::<u16>().unwrap_or(443);
+                    
+                    let mut singbox_config = json!({
                         "type": "vless",
                         "tag": name,
-                        "server": host,
+                        "server": server,
                         "server_port": port,
                         "uuid": uuid,
                     });
+
+                    if addr_query.len() > 1 {
+                        let query = addr_query[1];
+                        let params: Vec<&str> = query.split('&').collect();
+                        
+                        let mut tls_enabled = false;
+                        let mut tls_config = json!({ "enabled": true });
+
+                        for param in params {
+                            let kv: Vec<&str> = param.split('=').collect();
+                            if kv.len() == 2 {
+                                match kv[0] {
+                                    "security" => {
+                                        if kv[1] == "tls" || kv[1] == "reality" {
+                                            tls_enabled = true;
+                                            if kv[1] == "reality" {
+                                                tls_config["reality"] = json!({ "enabled": true });
+                                            }
+                                        }
+                                    },
+                                    "sni" => { tls_config["server_name"] = json!(kv[1]); },
+                                    "fp" => { 
+                                        tls_config["utls"] = json!({
+                                            "enabled": true,
+                                            "fingerprint": kv[1]
+                                        });
+                                    },
+                                    "pbk" => {
+                                        if let Some(r) = tls_config.get_mut("reality") {
+                                            r["public_key"] = json!(kv[1]);
+                                        }
+                                    },
+                                    "sid" => {
+                                        if let Some(r) = tls_config.get_mut("reality") {
+                                            r["short_id"] = json!(kv[1]);
+                                        }
+                                    },
+                                    "flow" => { singbox_config["flow"] = json!(kv[1]); },
+                                    "type" => {
+                                        if kv[1] == "ws" || kv[1] == "grpc" {
+                                            singbox_config["transport"] = json!({ "type": kv[1] });
+                                        }
+                                    },
+                                    "path" => {
+                                        if let Some(t) = singbox_config.get_mut("transport") {
+                                            t["path"] = json!(kv[1]);
+                                        }
+                                    },
+                                    "serviceName" => {
+                                        if let Some(t) = singbox_config.get_mut("transport") {
+                                            t["service_name"] = json!(kv[1]);
+                                        }
+                                    },
+                                    _ => {}
+                                }
+                            }
+                        }
+                        if tls_enabled {
+                            singbox_config["tls"] = tls_config;
+                        }
+                    }
 
                     nodes.push(json!({
                         "id": generate_id(),
@@ -177,10 +289,13 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                         "type": "vless",
                         "config": singbox_config
                     }));
+                } else {
+                    log::warn!("Line {}: Invalid vless address: {}", line_count, addr_query[0]);
                 }
+            } else {
+                log::warn!("Line {}: Invalid vless URI format (missing @): {}", line_count, line);
             }
         } else if line.starts_with("ss://") {
-            // Simplified ss:// parsing: ss://base64(method:pass)@host:port#name
             let remaining = &line[5..];
             let parts: Vec<&str> = remaining.split('#').collect();
             let name = if parts.len() > 1 { 
@@ -215,19 +330,24 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                                     "type": "shadowsocks",
                                     "config": singbox_config
                                 }));
+                            } else {
+                                log::warn!("Line {}: Shadowsocks info format invalid (expecting method:pass): {}", line_count, info_str);
                             }
                         }
+                    } else {
+                        log::warn!("Line {}: Failed to decode shadowsocks info Base64", line_count);
                     }
                 }
             }
-        } else if line.starts_with("trojan://") {
-            // trojan://pass@host:port?sni=...#name
+        } else if line.starts_with("trojan://") || line.starts_with("anytls://") {
+            // I-7: trojan:// = 9 chars, anytls:// = 9 chars — both same length
             let remaining = &line[9..];
+            let is_anytls = line.starts_with("anytls://");
             let parts: Vec<&str> = remaining.split('#').collect();
             let name = if parts.len() > 1 { 
                 urlencoding::decode(parts[1]).map(|s| s.into_owned()).unwrap_or(parts[1].to_string())
             } else { 
-                "Trojan Node".to_string() 
+                if is_anytls { "AnyTLS Node".to_string() } else { "Trojan Node".to_string() }
             };
 
             let core_parts: Vec<&str> = parts[0].split('@').collect();
@@ -248,15 +368,32 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                         "password": password,
                     });
 
-                    // Simple query param extraction for SNI
                     if addr_query.len() > 1 {
-                        if let Some(sni_index) = addr_query[1].find("sni=") {
-                            let sni = &addr_query[1][sni_index+4..].split('&').next().unwrap_or("");
-                            singbox_config["tls"] = json!({
-                                "enabled": true,
-                                "server_name": sni,
-                                "utls": { "enabled": true, "fingerprint": "chrome" }
-                            });
+                        let query = addr_query[1];
+                        let params: Vec<&str> = query.split('&').collect();
+                        let mut tls_config = json!({ "enabled": true });
+                        let mut tls_set = false;
+
+                        for param in params {
+                            let kv: Vec<&str> = param.split('=').collect();
+                            if kv.len() == 2 {
+                                match kv[0] {
+                                    "sni" => { 
+                                        tls_config["server_name"] = json!(kv[1]); 
+                                        tls_set = true;
+                                    },
+                                    "insecure" => {
+                                        if kv[1] == "1" {
+                                            tls_config["insecure"] = json!(true);
+                                            tls_set = true;
+                                        }
+                                    },
+                                    _ => {}
+                                }
+                            }
+                        }
+                        if tls_set {
+                            singbox_config["tls"] = tls_config;
                         }
                     }
 
@@ -268,19 +405,68 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                     }));
                 }
             }
+        } else if line.starts_with("hysteria2://") || line.starts_with("hy2://") {
+            let remaining = if line.starts_with("hysteria2://") { &line[12..] } else { &line[6..] };
+            let parts: Vec<&str> = remaining.split('#').collect();
+            let name = if parts.len() > 1 { 
+                urlencoding::decode(parts[1]).map(|s| s.into_owned()).unwrap_or(parts[1].to_string())
+            } else { "Hysteria2 Node".to_string() };
+
+            let core_parts: Vec<&str> = parts[0].split('@').collect();
+            if core_parts.len() == 2 {
+                let password = core_parts[0];
+                let addr_query: Vec<&str> = core_parts[1].split('?').collect();
+                let addr_parts: Vec<&str> = addr_query[0].split(':').collect();
+                
+                if addr_parts.len() == 2 {
+                    let server = addr_parts[0];
+                    let port = addr_parts[1].parse::<u16>().unwrap_or(443);
+                    
+                    let mut singbox_config = json!({
+                        "type": "hysteria2",
+                        "tag": name,
+                        "server": server,
+                        "server_port": port,
+                        "password": password,
+                    });
+
+                    if addr_query.len() > 1 {
+                        let mut tls_config = json!({ "enabled": true });
+                        for param in addr_query[1].split('&') {
+                            let kv: Vec<&str> = param.split('=').collect();
+                            if kv.len() == 2 {
+                                match kv[0] {
+                                    "sni" => { tls_config["server_name"] = json!(kv[1]); },
+                                    "insecure" => { if kv[1] == "1" { tls_config["insecure"] = json!(true); } },
+                                    _ => {}
+                                }
+                            }
+                        }
+                        singbox_config["tls"] = tls_config;
+                    }
+
+                    nodes.push(json!({
+                        "id": generate_id(),
+                        "name": name,
+                        "type": "hysteria2",
+                        "config": singbox_config
+                    }));
+                }
+            }
         }
     }
     
-    // Check if it's Clash YAML (if basic check didn't pick up nodes, or it's a raw YAML string)
+    // Check if it's Clash YAML
     if nodes.is_empty() {
+        log::debug!("Nodes list empty, checking if content is Clash YAML");
         if let Ok(yaml) = serde_yaml::from_str::<serde_yaml::Value>(&decoded_content) {
             if let Some(proxies) = yaml.get("proxies").and_then(|p| p.as_sequence()) {
+                log::info!("Detected Clash YAML format with {} proxies", proxies.len());
                 for proxy in proxies {
                     if let Ok(mut json_proxy) = serde_json::to_value(proxy) {
                         let name = json_proxy["name"].as_str().unwrap_or("Clash Node").to_string();
                         let proxy_type = json_proxy["type"].as_str().unwrap_or("unknown").to_string();
                         
-                        // We set original tag to name to fit sing-box routing
                         json_proxy["tag"] = json!(name.clone());
 
                         nodes.push(json!({
@@ -295,5 +481,6 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
         }
     }
 
+    log::info!("Parsed {} nodes from subscription", nodes.len());
     nodes
 }

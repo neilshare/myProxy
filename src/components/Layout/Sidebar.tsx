@@ -1,11 +1,13 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Home, Globe, Shield, Activity, FileText, Settings } from 'lucide-react';
+import { Home, Globe, Shield, Activity, FileText, Settings, Power } from 'lucide-react';
+import { useProxyStore } from '../../store/proxyStore';
 import './Sidebar.css';
 
 export function Sidebar() {
     const { t } = useTranslation();
     const location = useLocation();
+    const { isConnected, toggleConnect } = useProxyStore();
 
     const navItems = [
         { path: '/', icon: Home, label: t('nav.dashboard') },
@@ -37,6 +39,13 @@ export function Sidebar() {
                 })}
             </nav>
             <div className="sidebar-footer">
+                <button
+                    className={`connect-toggle-btn ${isConnected ? 'active' : ''}`}
+                    onClick={() => toggleConnect()}
+                >
+                    <Power size={18} />
+                    <span>{isConnected ? '已连接' : '点击连接'}</span>
+                </button>
                 <p className="author-info">Author: Neil Z</p>
             </div>
         </aside>

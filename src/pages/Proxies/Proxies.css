@@ -124,6 +124,8 @@
     align-items: center;
     gap: 10px;
     flex: 1;
+    min-width: 0;
+    /* Crucial for ellipsis in flexbox */
 }
 
 .node-toggle {
@@ -155,6 +157,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-shrink: 0;
+    /* Prevent buttons from being squeezed */
 }
 
 .node-type {
@@ -168,17 +172,23 @@
 
 .node-delete-btn {
     border: none;
-    background: transparent;
+    background: rgba(255, 255, 255, 0.08);
     color: var(--text-muted);
     cursor: pointer;
-    padding: 4px;
-    border-radius: 4px;
-    transition: all 0.2s;
+    padding: 8px;
+    border-radius: 8px;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
 }
 
 .node-delete-btn:hover {
-    color: var(--color-danger);
-    background: rgba(255, 0, 0, 0.1);
+    color: #ff4757;
+    background: rgba(255, 71, 87, 0.2);
+    transform: scale(1.15) rotate(5deg);
+    box-shadow: 0 0 12px rgba(255, 71, 87, 0.3);
 }
 
 .node-footer {
@@ -200,17 +210,26 @@
 }
 
 .test-btn {
-    padding: 4px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--border-color);
-    background: var(--bg-card);
-    font-size: 12px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 2px solid var(--color-primary);
+    background: transparent;
+    color: var(--color-primary);
+    font-size: 13px;
+    font-weight: 800;
+    /* Extra bold for visibility */
     cursor: pointer;
+    transition: all 0.2s;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    text-shadow: 0 0 8px rgba(245, 158, 11, 0.3);
 }
 
 .test-btn:hover {
-    background: var(--bg-hover);
-    border-color: var(--color-primary);
+    background: var(--color-primary);
+    color: #000;
+    box-shadow: 0 0 20px rgba(245, 158, 11, 0.5);
+    text-shadow: none;
 }
 
 .empty-nodes {

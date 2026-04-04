@@ -21,13 +21,16 @@ pub fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>
         .icon(app.default_window_icon().unwrap().clone())
         .on_menu_event(|app: &AppHandle, event| match event.id.as_ref() {
             "quit" => {
-                // Graceful shutdown sequence
-                if let Some(manager) = app.try_state::<SingBoxManager>() {
-                    let _ = manager.stop();
-                }
-                let _ = crate::core::sysproxy::disable_system_proxy();
-                app.cleanup_before_exit();
-                app.exit(0);
+                // C-2: Spawn async task to avoid deadlock on Mutex-guarded stop()
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(manager) = handle.try_state::<SingBoxManager>() {
+                        let _ = manager.stop().await;
+                    }
+                    let _ = crate::core::sysproxy::disable_system_proxy();
+                    handle.cleanup_before_exit();
+                    handle.exit(0);
+                });
             }
             "show" => {
                 if let Some(window) = app.get_webview_window("main") {

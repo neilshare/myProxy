@@ -5,8 +5,8 @@ use crate::core::singbox::SingBoxManager;
 
 #[command]
 pub fn get_config(app: AppHandle) -> Result<Value, String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|_| "Failed to get app data dir".to_string())?;
+    let app_dir = app.path().app_config_dir()
+        .map_err(|_| "Failed to get config dir".to_string())?;
     
     let config_path = app_dir.join("config.json");
     if !config_path.exists() {
@@ -28,11 +28,11 @@ pub async fn save_config(
     config: Value,
     manager: State<'_, SingBoxManager>
 ) -> Result<(), String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|_| "Failed to get app data dir".to_string())?;
+    let app_dir = app.path().app_config_dir()
+        .map_err(|_| "Failed to get config dir".to_string())?;
     
     if !app_dir.exists() {
-        fs::create_dir_all(&app_dir).map_err(|e| format!("Failed to create App Data dir: {}", e))?;
+        fs::create_dir_all(&app_dir).map_err(|e| format!("Failed to create executable dir: {}", e))?;
     }
 
     let config_path = app_dir.join("config.json");
@@ -42,9 +42,18 @@ pub async fn save_config(
     fs::write(&config_path, config_str)
         .map_err(|e| format!("Failed to write config: {}", e))?;
 
+    // Get current mode
+    let mut current_mode = String::from("rule");
+    let state_path = app_dir.join("proxy_state.json");
+    if let Ok(content) = fs::read_to_string(&state_path) {
+        if let Ok(state) = serde_json::from_str::<Value>(&content) {
+            current_mode = state["mode"].as_str().unwrap_or("rule").to_string();
+        }
+    }
+
     // Restart proxy with new config
     let config_path_str = config_path.to_str().ok_or("Invalid path string")?;
-    manager.restart(&app, config_path_str).await?;
+    manager.restart(&app, config_path_str, &current_mode).await?;
 
     log::info!("Saved and restarted sing-box with edited config.");
     Ok(())

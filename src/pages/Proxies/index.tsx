@@ -5,7 +5,7 @@ import { Zap, Plus, X, Trash2, Check, ClipboardPaste } from 'lucide-react';
 import './Proxies.css';
 
 export default function Proxies() {
-    const { nodes, fetchNodes, testLatency, addSubscription, deleteNode, addNodeFromUri } = useNodeStore();
+    const { nodes, fetchNodes, testLatency, addSubscription, deleteNode, addNodeFromUri, pingAll } = useNodeStore();
     const { activeNodeId, selectNode } = useProxyStore();
     const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
     const [subUrl, setSubUrl] = useState('');
@@ -43,10 +43,16 @@ export default function Proxies() {
     }, [handlePaste]);
 
     const handleAddSub = async () => {
-        if (!subUrl) return;
-        await addSubscription(subUrl);
-        setSubUrl('');
-        setIsAddDialogOpen(false);
+        if (!subUrl.trim()) return;
+        try {
+            await addSubscription(subUrl.trim());
+            setSubUrl('');
+            setIsAddDialogOpen(false);
+            setPasteToast('✅ Subscription added successfully!');
+            setTimeout(() => setPasteToast(''), 2500);
+        } catch (e: any) {
+            alert(`Failed to add: ${e}`);
+        }
     };
 
     const handleSelectNode = (nodeId: string) => {
@@ -67,7 +73,7 @@ export default function Proxies() {
                         <Plus size={16} />
                         Add Node
                     </button>
-                    <button className="action-btn primary">
+                    <button className="action-btn primary" onClick={() => pingAll()}>
                         <Zap size={16} />
                         Ping All
                     </button>

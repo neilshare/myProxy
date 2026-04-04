@@ -1,32 +1,70 @@
 use tauri::{command, AppHandle, Emitter};
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static IS_POLLING: AtomicBool = AtomicBool::new(false);
 
 #[command]
 pub async fn start_traffic_push(app: AppHandle) -> Result<(), String> {
-    // swap returns the previous value. If it was false, we successfully acquired polling status.
     if !IS_POLLING.swap(true, Ordering::Relaxed) {
-        // Was false, now true. Spawn the background task.
         tauri::async_runtime::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_millis(500))
+                .build()
+                .unwrap_or_default();
+
+            let mut consecutive_failures: u32 = 0;
+
             while IS_POLLING.load(Ordering::Relaxed) {
-                let nanos = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .subsec_nanos();
-                
-                let up = (nanos % 15000) as u64;
-                let down = ((nanos / 10) % 50000) as u64;
+                let mut up = 0;
+                let mut down = 0;
+                let mut connections = 0;
+                let mut request_ok = false;
+
+                // Fetch traffic
+                if let Ok(resp) = client.get("http://127.0.0.1:9090/traffic").send().await {
+                    if let Ok(json) = resp.json::<Value>().await {
+                        up = json["up"].as_u64().unwrap_or(0);
+                        down = json["down"].as_u64().unwrap_or(0);
+                        request_ok = true;
+                    }
+                }
+
+                // Fetch connections
+                if let Ok(resp) = client.get("http://127.0.0.1:9090/connections").send().await {
+                    if let Ok(json) = resp.json::<Value>().await {
+                        if let Some(arr) = json["connections"].as_array() {
+                            connections = arr.len();
+                        }
+                        request_ok = true;
+                    }
+                }
 
                 let _ = app.emit("traffic-update", serde_json::json!({
                     "up": up,
                     "down": down,
-                    "connections": 0
+                    "connections": connections
                 }));
-                
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+                // R-3: Error recovery — back off or stop on consecutive failures
+                if request_ok {
+                    consecutive_failures = 0;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                } else {
+                    consecutive_failures += 1;
+                    if consecutive_failures >= 15 {
+                        // Too many failures, auto-stop
+                        IS_POLLING.store(false, Ordering::Relaxed);
+                        log::warn!("Traffic push auto-stopped after {} consecutive failures", consecutive_failures);
+                        break;
+                    } else if consecutive_failures >= 5 {
+                        // Back off to 5s interval
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    } else {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }
             }
         });
     }
@@ -56,7 +94,21 @@ pub fn set_auto_start(enable: bool) -> Result<(), String> {
 }
 
 #[command]
-pub fn get_connections() -> Result<Value, String> {
-    // Mock connections
-    Ok(serde_json::json!([]))
+pub async fn get_connections() -> Result<Value, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    match client.get("http://127.0.0.1:9090/connections").send().await {
+        Ok(resp) => {
+            let json = resp.json::<Value>().await.map_err(|e| e.to_string())?;
+            if let Some(arr) = json["connections"].as_array() {
+                Ok(serde_json::Value::Array(arr.clone()))
+            } else {
+                Ok(serde_json::json!([]))
+            }
+        },
+        Err(_) => Ok(serde_json::json!([])),
+    }
 }

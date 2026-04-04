@@ -36,7 +36,9 @@
     },
     "rules": {
         "title": "Routing Rules",
+        "globalProxy": "Global Proxy",
         "addRule": "Add Rule",
+        "addSubscription": "Add Subscription",
         "addCustomRule": "Add Custom Rule",
         "type": "Type",
         "match": "Match",

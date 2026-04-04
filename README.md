@@ -6,31 +6,40 @@
 
 ## 🇨🇳 中文
 
-一款基于 **Tauri v2** 和 **sing-box** 核心的高端跨平台代理客户端。专为性能、视觉优雅和极致稳定性而设计。
-
-![主界面截图](https://raw.githubusercontent.com/username/myProxy/main/assets/preview.png) *(占位符：请替换为实际链接)*
+一款基于 **Tauri v2** 和 **sing-box** 核心的高端跨平台本地网络代理客户端。专为极致性能、视觉优雅和稳定透明的路由流转而设计。
 
 ### ✨ 核心特性
 
-- **🚀 性能优先**：采用 Rust 和 sing-box 构建，确保极低资源占用与高吞吐量。
-- **🎨 Amber-OLED UI**：高对比度、高端深色主题，配合流体动画与专业字形（Fira Code/Sans）。
-- **📡 全协议支持**：支持 VMess, VLESS, Shadowsocks 和 Trojan 协议。
-- **🛡️ 强大路由**：支持远程 SRS/YAML 订阅，内置高优先级 DNS 逻辑。
-- **📊 实时监控**：实时流量分析图表与直接调取引擎核心的日志流。
-- **📦 零配置存储**：数据自动持久化保存于系统标准 AppData 目录。
+- **🚀 性能优先**：采用 Rust 与现代终端代理内核（sing-box）构建，确保极低资源占用与万兆级吞吐量。
+- **🎨 Amber-OLED 现代界面**：提供高对比度、深浅色自适应主题，配合毛玻璃动效与平滑动画。
+- **🛡️ 强大的代理底层**：支持 `VMess`, `VLESS`, `Shadowsocks`, `Trojan` 协议解析，并对 Base64 不规范的订阅提供容错处理。
+- **🌍 智能路由与全局模式**：
+  - 支持完整的域名、IP 规则分流配置（支持中国大陆 IP/Domain 自动直连与广告拦截）。
+  - **一键全局代理**：动态无缝接管外部网络出口。
+- **📡 多模式接管**：
+  - **TUN 虚拟网卡模式**：网络层级接管，支持自动 UAC 权限提升。
+  - **系统代理模式**：调用 Windows 原生网络选项接口，实现真正意义上的全系统浏览器即时代理（无延迟重载）。
+- **📊 监控与诊断**：
+  - 内置真实 TCP/ICMP 测速。
+  - 沉浸式图表监控下行与上行流量速率。
+  - 本地日志持久化，双端保留运行异常用于快速审阅（存储于 `~/.myproxy/logs/`）。
+- **📦 零感部署**：
+  - 自动静默拉取必要的 `geoip.db` / `geosite.db`。
+  - 轻松加入开机自启（带 Windows 注册表挂载）。
+  - 数据与核心独立便携化，适应多维分发需求。
 
 ### 🛠️ 技术栈
 
 - **核心引擎**：[sing-box](https://github.com/SagerNet/sing-box)
-- **框架**：[Tauri v2](https://tauri.app/)
-- **前端**：React 19 + TypeScript + Zustand
-- **图形**：Lucide Icons + Recharts
-- **样式**：Modern CSS3 (Glassmorphism / CSS Variables)
+- **前端框架**：[React 19](https://react.dev/) + [Vite](https://vitejs.dev/) + [TypeScript](https://www.typescriptlang.org/)
+- **桌面框架**：[Tauri v2](https://tauri.app/) (Rust)
+- **状态管理**：Zustand
+- **图标与可视化**：Lucide React + Recharts
 
 ### 🚀 快速上手
 
 #### 前置要求
-- [Rust](https://www.rust-lang.org/tools/install)
+- [Rust](https://www.rust-lang.org/tools/install) (1.70+)
 - [Node.js](https://nodejs.org/) (v20+)
 - [pnpm](https://pnpm.io/) (推荐) 或 npm
 
@@ -44,106 +53,86 @@
    ```bash
    npm install
    ```
-3. 启动开发模式:
+3. 启动开发模式 (热重载集成环境):
    ```bash
    npm run tauri dev
    ```
 
-#### 生成发布版本
-生成优化后的安装包 (Windows 下为 EXE/MSI):
+#### 生产构建
+生成优化并包含 Sing-Box 内核绑定的独立安装包：
 ```bash
 npm run tauri build
 ```
 
-### 📁 项目结构
-
-```text
-myProxy/
-├── src-tauri/          # Rust 后端 (Tauri)
-│   ├── src/
-│   │   ├── commands/   # Tauri API 处理器
-│   │   ├── core/       # 引擎逻辑 (sing-box 管理器, 配置生成)
-│   │   └── lib.rs      # 应用入口与命令注册
-│   └── tauri.conf.json # 构建与权限配置
-├── src/                # React 前端
-│   ├── components/     # 可复用 UI 组件
-│   ├── pages/          # 页面 (仪表盘, 代理, 日志)
-│   ├── store/          # Zustand 状态管理 (逻辑与同步)
-│   └── styles/         # 全局主题与设计令牌
-└── package.json        # 前端脚本与依赖
-```
-
-### 🔐 安全与稳定
-
-- **路径脱敏**：自动过滤规则标签，防范目录穿越攻击。
-- **内存保护**：1000 行日志硬上限，确保系统内存永不溢出。
-- **局部隔离**：核心监听地址默认为 `127.0.0.1`，保障隐私。
+### 🔐 安全与隐私规范
+- **配置隔离**：不会上传和分析任何隐私证书与密码。
+- **日志自我限制**：日志流转默认设置限制文件大小及日志轮换，防范存储暴涨。
+- **自动剥离危险接口**：引擎监听端口防渗透。
 
 ---
 
 ## 🇺🇸 English
 
-A premium, cross-platform proxy client powered by **Tauri v2** and **sing-box**. Designed for performance, visual elegance, and uncompromising stability.
+A premium, cross-platform proxy client powered by **Tauri v2** and **sing-box**. Designed for extreme performance, visual elegance, and uncompromising networking stability.
 
 ### ✨ Key Features
 
-- **🚀 Performance-First**: Built with Rust and sing-box for minimal overhead and maximum throughput.
-- **🎨 Amber-OLED UI**: High-contrast, premium dark theme with fluid animations and professional typography (Fira Code/Sans).
-- **📡 Universal Protocols**: Support for VMess, VLESS, Shadowsocks, and Trojan.
-- **🛡️ Robust Routing**: Remote SRS/YAML subscription support with high-priority DNS logic.
-- **📊 Live Monitoring**: Real-time traffic analytics and direct-stream engine logs.
-- **📦 Zero-Config Storage**: Automatic data persistence in standard system directories.
+- **🚀 Performance-First**: Built identically fast using Rust and sing-box backend to ensure maximum throughput with minimal CPU/RAM footprints.
+- **🎨 Amber-OLED UI**: High-contrast modern interface with fluid aesthetics, supporting native dark/light modes.
+- **🛡️ Universal Protocols**: High-robust parsing for `VMess`, `VLESS`, `Shadowsocks`, and `Trojan` shares. Handles malformed base64 sub-links safely.
+- **🌍 Smart Routing & Global Proxy**: 
+  - Advanced domestic IP/Domain bypassing out-of-the-box.
+  - **True Global Proxy switch** to instantly hot-reload routing topologies.
+- **📡 Multi-Mode Bypassing**:
+  - **TUN Interface**: Driver-level bridging with automated UI UAC elevation scenarios.
+  - **System Proxy**: WinINET hooks combined with native registry broadcasts for immediate global browser proxying (no delays).
+- **📊 Real-time Monitoring & Logging**: 
+  - Embedded real TCP latencies tracking.
+  - Granular bandwidth charts & real-time core log polling in-app (`~/.myproxy/logs/`).
+- **📦 Zero-Friction Setup**:
+  - Auto-fetches `geoip.db` / `geosite.db` gracefully on missing states.
+  - Standard Windows Registry hooks for Autostart.
+  - Clean separation into portable configuration stores.
 
 ### 🛠️ Tech Stack
 
 - **Core Engine**: [sing-box](https://github.com/SagerNet/sing-box)
-- **Framework**: [Tauri v2](https://tauri.app/)
-- **Frontend**: React 19 + TypeScript + Zustand
-- **Graphics**: Lucide Icons + Recharts
-- **Styling**: Modern CSS3 (Glassmorphism / CSS Variables)
+- **Frontend Stack**: [React 19](https://react.dev/) + [Vite](https://vitejs.dev/) + TypeScript
+- **Desktop Framework**: [Tauri v2](https://tauri.app/)
+- **Data Stores**: Zustand
+- **Charting**: Recharts
 
 ### 🚀 Getting Started
 
 #### Prerequisites
-- [Rust](https://www.rust-lang.org/tools/install)
+- [Rust](https://www.rust-lang.org/tools/install) (1.70+)
 - [Node.js](https://nodejs.org/) (v20+)
-- [pnpm](https://pnpm.io/) (Recommended) or npm
+- [pnpm](https://pnpm.io/) (Recommended)
 
-#### Development
-1. Clone the repository:
+#### Development Environment
+1. Clone the repo:
    ```bash
    git clone https://github.com/CST/myProxy.git
    cd myProxy
    ```
-2. Install dependencies:
+2. Install frontend packages:
    ```bash
    npm install
    ```
-3. Run in development mode:
+3. Boot hybrid dev-server (Vite + Cargo):
    ```bash
    npm run tauri dev
    ```
 
 #### Production Build
-To generate the optimized installer (EXE/MSI on Windows):
+Compile natively coupled NSIS installers (with built-in binaries):
 ```bash
 npm run tauri build
 ```
 
-### 📁 Project Structure
-
-```text
-myProxy/
-├── src-tauri/          # Rust Backend (Tauri)
-├── src/                # React Frontend
-└── package.json        # Frontend Scripts & Dependencies
-```
-
 ### 🔐 Security & Safety
-
-- **Path Sanitization**: Automatic protection against directory traversal in rule tags.
-- **Isolated Buffers**: 1000-line log cap to ensure system memory is never exhausted.
-- **Local Isolation**: Core listeners default to `127.0.0.1` for maximum privacy.
+- **Strict Network Isolation**: By default, proxy core bind strictly to local loopbacks (`127.0.0.1`).
+- **Memory & Storage Safety**: Rotational file logging boundaries imposed locally.
 
 ## 📄 License
 This project is licensed under the MIT License.

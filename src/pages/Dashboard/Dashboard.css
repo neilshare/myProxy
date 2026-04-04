@@ -59,6 +59,33 @@
     margin-bottom: var(--spacing-lg);
 }
 
+.dashboard-connect-btn {
+    width: 100%;
+    padding: 14px;
+    background: linear-gradient(135deg, var(--color-primary), #eab308);
+    color: #000;
+    border: none;
+    border-radius: var(--radius-md);
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    margin-bottom: var(--spacing-lg);
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 15px rgba(255, 191, 0, 0.3);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.dashboard-connect-btn:hover {
+    transform: translateY(-2px) scale(1.01);
+    box-shadow: 0 8px 25px rgba(255, 191, 0, 0.5);
+    filter: brightness(1.1);
+}
+
+.dashboard-connect-btn:active {
+    transform: translateY(0) scale(0.98);
+}
+
 .mode-btn {
     flex: 1;
     padding: 8px;
@@ -81,6 +108,47 @@
     padding-top: var(--spacing-md);
     border-top: 1px solid var(--border-color);
     font-size: 14px;
+}
+
+.health-status {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: var(--spacing-md);
+    border-top: 1px solid var(--border-color);
+    margin-top: var(--spacing-md);
+}
+
+.health-indicator {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    transition: all 0.3s ease;
+}
+
+.health-indicator.healthy {
+    background-color: rgba(63, 185, 80, 0.1);
+    color: var(--color-success);
+}
+
+.health-indicator.unhealthy {
+    background-color: rgba(244, 63, 94, 0.1);
+    color: var(--color-danger);
+}
+
+.health-indicator .broken {
+    stroke: currentColor;
+    stroke-width: 2px;
+    fill: none;
+}
+
+.health-time {
+    font-size: 11px;
+    color: var(--text-muted);
 }
 
 .stats-overview {
@@ -128,4 +196,56 @@
 
 .text-primary {
     color: var(--color-primary);
+}
+
+.error-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background-color: rgba(244, 63, 94, 0.1);
+    border: 1px solid rgba(244, 63, 94, 0.3);
+    border-radius: var(--radius-sm);
+    padding: var(--spacing-md) var(--spacing-lg);
+    margin-bottom: var(--spacing-lg);
+    color: #f43f5e;
+    font-size: 14px;
+    animation: slide-down 0.3s ease-out;
+}
+
+.clear-error {
+    background: none;
+    border: none;
+    color: currentColor;
+    cursor: pointer;
+    font-size: 16px;
+    opacity: 0.7;
+    transition: opacity 0.2s;
+}
+
+.clear-error:hover {
+    opacity: 1;
+}
+
+.status-badge.connecting {
+    background-color: rgba(234, 179, 8, 0.1);
+    color: var(--color-primary);
+    animation: pulse 1.5s infinite;
+}
+
+.dashboard-connect-btn.loading {
+    opacity: 0.7;
+    cursor: not-allowed;
+    background: var(--bg-card-hover);
+    color: var(--text-muted);
+}
+
+@keyframes pulse {
+    0% { opacity: 0.6; }
+    50% { opacity: 1; }
+    100% { opacity: 0.6; }
+}
+
+@keyframes slide-down {
+    from { transform: translateY(-10px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
 }

@@ -8,13 +8,18 @@ use tauri::{AppHandle, Manager};
 // A simple in-memory store for nodes. In a real app this would be saved to disk.
 pub struct NodeState(pub Mutex<Vec<Value>>);
 
-fn get_nodes_path(app: &AppHandle) -> std::path::PathBuf {
-    app.path().app_data_dir().unwrap_or_default().join("nodes.json")
+fn get_nodes_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|p| p.join("nodes.json"))
+        .map_err(|_| "Failed to get config dir".to_string())
 }
 
 fn save_nodes_to_disk(app: &AppHandle, nodes: &Vec<Value>) -> Result<(), String> {
-    let path = get_nodes_path(app);
-    let app_dir = app.path().app_data_dir().map_err(|_| "AppData fail".to_string())?;
+    let path = get_nodes_path(app)?;
+    let app_dir = app.path()
+        .app_config_dir()
+        .map_err(|_| "Config dir fail".to_string())?;
     if !app_dir.exists() {
         let _ = fs::create_dir_all(&app_dir);
     }
@@ -25,14 +30,12 @@ fn save_nodes_to_disk(app: &AppHandle, nodes: &Vec<Value>) -> Result<(), String>
 
 #[command]
 pub async fn add_subscription(app: AppHandle, url: String, state: tauri::State<'_, NodeState>) -> Result<Vec<Value>, String> {
-    let content = if url.trim().starts_with("vmess://") || 
-                     url.trim().starts_with("vless://") || 
-                     url.trim().starts_with("ss://") || 
-                     url.trim().starts_with("trojan://") {
-        url.clone()
-    } else {
+    let url_trim = url.trim();
+    let content = if url_trim.starts_with("http://") || url_trim.starts_with("https://") {
         log::info!("Fetching subscription from: {}", url);
         fetch_subscription(&url).await?
+    } else {
+        url.clone()
     };
 
     let nodes = crate::core::subscription::parse_subscription(&content);
@@ -56,11 +59,12 @@ pub async fn get_nodes(app: AppHandle, state: tauri::State<'_, NodeState>) -> Re
     let mut nodes = state.0.lock().await;
     
     if nodes.is_empty() {
-        let path = get_nodes_path(&app);
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(path) {
-                if let Ok(p_nodes) = serde_json::from_str::<Vec<Value>>(&content) {
-                    *nodes = p_nodes;
+        if let Ok(path) = get_nodes_path(&app) {
+            if path.exists() {
+                if let Ok(content) = fs::read_to_string(path) {
+                    if let Ok(p_nodes) = serde_json::from_str::<Vec<Value>>(&content) {
+                        *nodes = p_nodes;
+                    }
                 }
             }
         }

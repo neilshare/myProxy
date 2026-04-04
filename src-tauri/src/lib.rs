@@ -2,31 +2,52 @@ pub mod commands;
 pub mod core;
 pub mod tray;
 
+use tauri::Manager;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
     .plugin(tauri_plugin_shell::init())
     .manage(commands::subscription::NodeState(tokio::sync::Mutex::new(Vec::new())))
     .manage(core::singbox::SingBoxManager::new())
+    .manage(core::state::AppState::new())
     .setup(|app| {
-      if cfg!(debug_assertions) {
-        app.handle().plugin(
-          tauri_plugin_log::Builder::default()
-            .level(log::LevelFilter::Info)
-            .build(),
-        )?;
-      }
+      app.handle().plugin(
+        tauri_plugin_log::Builder::default()
+          .level(log::LevelFilter::Info)
+          .build(),
+      )?;
       tray::setup_tray(app)?;
+
+      // R-2: Graceful shutdown — stop traffic push + proxy on window close
+      let handle = app.handle().clone();
+      let window = app.get_webview_window("main").expect("main window");
+      window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+          // Stop traffic polling
+          commands::system::stop_traffic_push().ok();
+
+          // Async cleanup: stop proxy service
+          let h = handle.clone();
+          tauri::async_runtime::spawn(async move {
+            let mgr = h.state::<core::singbox::SingBoxManager>();
+            mgr.stop().await.ok();
+            core::sysproxy::disable_system_proxy().ok();
+          });
+        }
+      });
+
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
         commands::proxy::start_proxy,
         commands::proxy::stop_proxy,
-        commands::proxy::switch_mode,
+        commands::proxy::restart_proxy,
         commands::proxy::test_node_latency,
         commands::proxy::save_proxy_state,
         commands::proxy::get_proxy_state,
         commands::proxy::get_app_config,
+        commands::proxy::check_proxy_health,
         commands::config::get_config,
         commands::config::save_config,
         commands::subscription::add_subscription,
