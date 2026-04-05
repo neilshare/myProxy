@@ -85,17 +85,21 @@ export default function Rules() {
             <div className="rules-header">
                 <h1>{t('rules.title')}</h1>
                 <div className="header-actions">
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginRight: '16px', cursor: 'pointer' }}>
-                        <input 
-                            type="checkbox" 
-                            checked={globalProxy} 
-                            onChange={(e) => toggleGlobalProxy(e.target.checked)} 
-                        />
-                        <span style={{ fontSize: '14px', fontWeight: 500 }}>Global Proxy</span>
-                    </label>
+                    <div className="switch-container">
+                        <span className="switch-label-text">{t('rules.globalProxy')}</span>
+                        <label className="glass-switch">
+                            <input 
+                                type="checkbox" 
+                                checked={globalProxy} 
+                                onChange={(e) => toggleGlobalProxy(e.target.checked)} 
+                                aria-label={t('rules.globalProxy')}
+                            />
+                            <span className="glass-slider"></span>
+                        </label>
+                    </div>
                     <button className="add-rule-btn secondary" onClick={() => setIsAddDialogOpen('sub')}>
                         <Globe size={16} />
-                        {t('rules.addSubscription') || 'Add Rule Sub'}
+                        {t('rules.addRuleSub')}
                     </button>
                     <button className="add-rule-btn" onClick={() => setIsAddDialogOpen('rule')}>
                         <Plus size={16} />
@@ -105,7 +109,7 @@ export default function Rules() {
             </div>
 
             {/* Rule Subscriptions Section */}
-            <div className="section-title">{t('rules.ruleSubscriptions') || 'Rule Subscriptions'}</div>
+            <div className="section-title">{t('rules.ruleSubscriptions')}</div>
             <div className="rules-list sub-list">
                 {ruleSubscriptions && ruleSubscriptions.map(sub => (
                     <div key={sub.id} className="rule-row">
@@ -127,7 +131,7 @@ export default function Rules() {
                             <button
                                 className="icon-btn"
                                 onClick={() => handleViewContent(sub.url)}
-                                title="View Rules"
+                                title={t('rules.previewTitle')}
                             >
                                 <Eye size={16} />
                             </button>
@@ -135,10 +139,10 @@ export default function Rules() {
                         </div>
                     </div>
                 ))}
-                {ruleSubscriptions.length === 0 && <div className="empty-state">No rule subscriptions</div>}
+                {ruleSubscriptions.length === 0 && <div className="empty-state">{t('rules.noSubs')}</div>}
             </div>
 
-            <div className="section-title" style={{ marginTop: '20px' }}>{t('rules.customRules') || 'Custom Rules'}</div>
+            <div className="section-title" style={{ marginTop: '20px' }}>{t('rules.customRules')}</div>
             <div className="rules-list">
                 <div className="rule-table-header">
                     <span>{t('rules.type')}</span>
@@ -179,7 +183,7 @@ export default function Rules() {
                                 <option value="geoip">GeoIP</option>
                                 <option value="ip_cidr">IP CIDR</option>
                             </select>
-                            <input type="text" placeholder="Match value" value={newMatch} onChange={e => setNewMatch(e.target.value)} className="sub-input" />
+                            <input type="text" placeholder={t('rules.matchValue')} value={newMatch} onChange={e => setNewMatch(e.target.value)} className="sub-input" />
                             <select value={newPolicy} onChange={e => setNewPolicy(e.target.value)} className="sub-input">
                                 <option value="proxy">Proxy</option>
                                 <option value="direct">Direct</option>
@@ -198,7 +202,7 @@ export default function Rules() {
                 <div className="dialog-overlay" onClick={() => setIsAddDialogOpen(null)}>
                     <div className="dialog-content" onClick={e => e.stopPropagation()}>
                         <div className="dialog-header">
-                            <h3>Add Rule Subscription (.srs)</h3>
+                            <h3>{t('rules.addRuleSub')}</h3>
                             <button className="close-btn" onClick={() => setIsAddDialogOpen(null)}><X size={20} /></button>
                         </div>
                         <div className="dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -218,7 +222,7 @@ export default function Rules() {
                 <div className="dialog-overlay" onClick={() => setPreviewContent(null)}>
                     <div className="dialog-content large-modal" onClick={e => e.stopPropagation()}>
                         <div className="dialog-header">
-                            <h3>Rule Content Preview</h3>
+                            <h3>{t('rules.previewTitle')}</h3>
                             <button className="close-btn" onClick={() => setPreviewContent(null)}><X size={20} /></button>
                         </div>
                         <div className="dialog-body preview-body">
@@ -236,7 +240,7 @@ export default function Rules() {
                             </SyntaxHighlighter>
                         </div>
                         <div className="dialog-footer">
-                            <button className="btn-ok" onClick={() => setPreviewContent(null)}>Close</button>
+                            <button className="btn-ok" onClick={() => setPreviewContent(null)}>{t('rules.close')}</button>
                         </div>
                     </div>
                 </div>

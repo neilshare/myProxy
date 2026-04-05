@@ -66,6 +66,24 @@ export default function Settings() {
                         {t('settings.autoStart')}
                     </label>
                 </div>
+
+                <div className="setting-item">
+                    <label>流量图表刷新频率 (Tick Rate)</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, justifyContent: 'flex-end' }}>
+                        <input
+                            type="range"
+                            min="10"
+                            max="1000"
+                            step="10"
+                            value={useSettingsStore(s => s.trafficTickRate)}
+                            onChange={e => useSettingsStore.getState().setTrafficTickRate(Number(e.target.value))}
+                            style={{ flex: 1, maxWidth: '200px' }}
+                        />
+                        <span style={{ fontSize: '14px', color: 'var(--text-muted)', width: '48px', textAlign: 'right' }}>
+                            {useSettingsStore(s => s.trafficTickRate)}ms
+                        </span>
+                    </div>
+                </div>
             </div>
 
             <div className="settings-section">

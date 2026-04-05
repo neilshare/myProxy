@@ -17,10 +17,18 @@ pub fn run() {
           .level(log::LevelFilter::Info)
           .build(),
       )?;
+
       tray::setup_tray(app)?;
 
-      // R-2: Graceful shutdown — stop traffic push + proxy on window close
+      // Sync tray with saved state
       let handle = app.handle().clone();
+      if let Ok(state_val) = commands::proxy::get_proxy_state(handle.clone()) {
+          let mode = state_val.get("mode").and_then(|v| v.as_str()).unwrap_or("rule");
+          tray::update_tray_menu(&handle, mode, false);
+      }
+
+      // R-2: Graceful shutdown — stop traffic push + proxy on window close
+      let handle_shutdown = app.handle().clone();
       let window = app.get_webview_window("main").expect("main window");
       window.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { .. } = event {
@@ -28,7 +36,7 @@ pub fn run() {
           commands::system::stop_traffic_push().ok();
 
           // Async cleanup: stop proxy service
-          let h = handle.clone();
+          let h = handle_shutdown.clone();
           tauri::async_runtime::spawn(async move {
             let mgr = h.state::<core::singbox::SingBoxManager>();
             mgr.stop().await.ok();
@@ -43,6 +51,7 @@ pub fn run() {
         commands::proxy::start_proxy,
         commands::proxy::stop_proxy,
         commands::proxy::restart_proxy,
+        commands::proxy::update_proxy_settings,
         commands::proxy::test_node_latency,
         commands::proxy::save_proxy_state,
         commands::proxy::get_proxy_state,

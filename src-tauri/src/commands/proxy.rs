@@ -4,16 +4,15 @@ use std::fs;
 use crate::core::singbox::SingBoxManager;
 use crate::core::state::{AppState, ProxyLifecycle};
 use crate::core::config_gen::generate_config;
+use crate::commands::subscription::NodeState;
+use crate::tray::update_tray_menu;
 
 // ────────────────────────────────────────────────────────────────────
 // A-2: Decomposed helper functions for start_proxy pipeline
 // ────────────────────────────────────────────────────────────────────
 
-/// Step 0: Validate node config and mode-specific prerequisites
-fn validate_prerequisites(mode: &str, node_config: &Value) -> Result<(), String> {
-    if node_config.get("type").is_none() {
-        return Err("未选择有效的节点，请在节点页面选择节点后再连接".to_string());
-    }
+/// Step 0: Validate mode-specific prerequisites
+fn validate_prerequisites(mode: &str) -> Result<(), String> {
 
     if mode == "system" {
         crate::core::sysproxy::check_proxy_permissions()?;
@@ -21,10 +20,7 @@ fn validate_prerequisites(mode: &str, node_config: &Value) -> Result<(), String>
     }
 
     if mode == "tun" {
-        if !crate::core::tun::check_admin() {
-            return Err("TUN模式运行核心引擎需要管理员权限。请尝试以管理员身份重启程序，或在弹出UAC窗口时点击确认。".to_string());
-        }
-        log::info!("Admin privileges verified for TUN mode");
+        log::info!("TUN mode selected — UAC elevation will be requested when launching sing-box");
     }
 
     Ok(())
@@ -34,10 +30,10 @@ fn validate_prerequisites(mode: &str, node_config: &Value) -> Result<(), String>
 async fn prepare_config(
     app: &AppHandle,
     mode: &str,
-    node_config: Value,
+    node_state: State<'_, NodeState>,
+    selected_node_id: &str,
     dns_config: Value,
     port_config: &Value,
-    global_proxy: bool,
 ) -> Result<std::path::PathBuf, String> {
     let app_dir = app.path().app_config_dir()
         .map_err(|_| "无法获取配置目录".to_string())?;
@@ -48,6 +44,9 @@ async fn prepare_config(
 
     let config_path = app_dir.join("config.json");
 
+    // Fetch all nodes
+    let all_nodes = crate::commands::subscription::get_nodes(app.clone(), node_state).await?;
+
     // Fetch user rules & rule subscriptions
     let user_rules = crate::commands::rules::get_rules(app.clone())
         .unwrap_or_else(|_| vec![]);
@@ -57,16 +56,16 @@ async fn prepare_config(
     // Ensure Geo data files exist
     ensure_geo_files(&app_dir).await.map_err(|e| format!("无法获取Geo数据库文件: {}", e))?;
 
-    // Generate and write config (R-8: propagate errors)
+    // Generate and write config
     let full_config = generate_config(
         mode,
-        node_config,
+        all_nodes,
+        selected_node_id,
         user_rules,
         rule_subs,
         dns_config,
         port_config,
         &app_dir,
-        global_proxy
     ).map_err(|e| format!("配置生成失败: {}", e))?;
 
     let config_str = serde_json::to_string_pretty(&full_config)
@@ -78,14 +77,14 @@ async fn prepare_config(
     Ok(config_path)
 }
 
-/// Step 6.5: Wait for proxy port to become reachable (R-1: 15s timeout)
+/// Step 6.5: Wait for proxy port to become reachable (increased to 30s for rule-set download)
 async fn wait_for_ready(mode: &str, port_config: &Value) -> Result<(), String> {
     if mode != "system" && mode != "tun" {
         return Ok(());
     }
 
     let http_port = port_config.get("http").and_then(|v| v.as_u64()).unwrap_or(7890) as u16;
-    let max_retries = 15;
+    let max_retries = 30;
     let mut retries = 0;
 
     log::info!("等待代理服务启动，端口: {}", http_port);
@@ -100,6 +99,9 @@ async fn wait_for_ready(mode: &str, port_config: &Value) -> Result<(), String> {
         }
 
         retries += 1;
+        if retries % 5 == 0 {
+            log::info!("仍在等待代理启动... (已等待 {}s / {}s)", retries, max_retries);
+        }
         if retries < max_retries {
             tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
         }
@@ -148,12 +150,12 @@ fn configure_system_proxy(mode: &str, port_config: &Value) -> Result<(), String>
 pub async fn start_proxy(
     app: AppHandle,
     mode: String,
-    node_config: Value,
+    node_id: String,
     dns_config: Value,
     port_config: Value,
-    global_proxy: bool,
     manager: State<'_, SingBoxManager>,
-    state: State<'_, AppState>
+    state: State<'_, AppState>,
+    node_state: State<'_, NodeState>,
 ) -> Result<(), String> {
     // A-1: Transition lifecycle → Starting
     {
@@ -168,10 +170,10 @@ pub async fn start_proxy(
     // A-2: Decomposed pipeline
     let result = async {
         // Step 0: validate
-        validate_prerequisites(&mode, &node_config)?;
-
+        validate_prerequisites(&mode)?;
+        
         // Step 1-3: prepare config and dependencies
-        let config_path = prepare_config(&app, &mode, node_config, dns_config, &port_config, global_proxy).await?;
+        let config_path = prepare_config(&app, &mode, node_state, &node_id, dns_config, &port_config).await?;
 
         // Step 4: save system proxy state
         if mode == "system" {
@@ -202,10 +204,14 @@ pub async fn start_proxy(
             Ok(_) => {
                 *lifecycle = ProxyLifecycle::Running { mode: mode.clone(), pid: None };
                 log::info!("Proxy lifecycle: {}", *lifecycle);
+                // Update tray
+                update_tray_menu(&app, &mode, true);
             }
             Err(msg) => {
                 *lifecycle = ProxyLifecycle::Error { message: msg.clone() };
                 log::error!("Proxy lifecycle: {}", *lifecycle);
+                // Update tray
+                update_tray_menu(&app, "off", false);
             }
         }
     }
@@ -215,6 +221,7 @@ pub async fn start_proxy(
 
 #[command]
 pub async fn stop_proxy(
+    app: AppHandle,
     manager: State<'_, SingBoxManager>,
     state: State<'_, AppState>
 ) -> Result<(), String> {
@@ -256,6 +263,8 @@ pub async fn stop_proxy(
     }
 
     log::info!("已停止sing-box");
+    // Update tray
+    update_tray_menu(&app, "off", false);
     Ok(())
 }
 
@@ -263,17 +272,17 @@ pub async fn stop_proxy(
 pub async fn restart_proxy(
     app: AppHandle,
     mode: String,
-    node_config: Value,
+    node_id: String,
     dns_config: Value,
     port_config: Value,
-    global_proxy: bool,
     manager: State<'_, SingBoxManager>,
-    state: State<'_, AppState>
+    state: State<'_, AppState>,
+    node_state: State<'_, NodeState>,
 ) -> Result<(), String> {
     log::info!("正在重启代理服务...");
     
     // 1. Stop existing proxy first (don't worry about errors if already stopped)
-    let _ = stop_proxy(manager.clone(), state.clone()).await;
+    let _ = stop_proxy(app.clone(), manager.clone(), state.clone()).await;
     
     // 2. Small delay to ensure resources are freed
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -282,13 +291,40 @@ pub async fn restart_proxy(
     start_proxy(
         app,
         mode,
-        node_config,
+        node_id,
         dns_config,
         port_config,
-        global_proxy,
         manager,
-        state
+        state,
+        node_state
     ).await
+}
+
+#[command]
+pub async fn update_proxy_settings(
+    node_id: String,
+    global_proxy: bool,
+    manager: State<'_, SingBoxManager>,
+) -> Result<(), String> {
+    log::info!("Updating proxy settings via hot-reload: node={}, global={}", node_id, global_proxy);
+    
+    // 1. Update mode (Rule is standard filter mode, Global is proxy-all)
+    let mode = if global_proxy { "Global" } else { "Rule" };
+    if let Err(e) = manager.update_clash_mode(mode).await {
+        log::error!("Failed to update clash mode via API: {}", e);
+        return Err(e);
+    }
+
+    // 2. Update selected node
+    if !node_id.is_empty() {
+        if let Err(e) = manager.update_clash_proxy(&node_id).await {
+            log::error!("Failed to update clash proxy via API: {}", e);
+            return Err(e);
+        }
+    }
+
+    log::info!("Proxy settings updated successfully via API");
+    Ok(())
 }
 
 #[command]

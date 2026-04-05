@@ -34,14 +34,14 @@ export default function Dashboard() {
             <div className="status-cards">
                 <div className="card status-overview">
                     <div className="card-header">
-                        <h2 className="card-title">连接状态</h2>
+                        <h2 className="card-title">{t('dashboard.statusTitle')}</h2>
                         <div
                             className={`status-badge ${isConnected ? 'active' : ''} ${isConnecting ? 'connecting' : ''}`}
                             onClick={() => !isConnecting && toggleConnect()}
                             style={{ cursor: isConnecting ? 'not-allowed' : 'pointer' }}
-                            title={isConnecting ? '连接中...' : '点击切换连接状态'}
+                            title={t('dashboard.clickToToggle')}
                         >
-                            {isConnecting ? '连接中...' : (isConnected ? '已连接' : '已断开')}
+                            {isConnecting ? t('dashboard.statusConnecting') : (isConnected ? t('dashboard.statusActive') : t('dashboard.statusInactive'))}
                         </div>
                     </div>
 
@@ -75,13 +75,13 @@ export default function Dashboard() {
                             onClick={() => toggleConnect()}
                             disabled={isConnecting}
                         >
-                            {isConnecting ? '正在连接...' : (t('dashboard.modeOff') === '关闭' ? '立即连接' : 'Connect Now')}
+                            {isConnecting ? t('dashboard.statusConnecting') : t('dashboard.connectNow')}
                         </button>
                     )}
 
                     <div className="node-info">
-                        <span className="label">当前节点: </span>
-                        <span className="value">{activeNode?.name || '未选择或直连'}</span>
+                        <span className="label">{t('dashboard.currentNode')}: </span>
+                        <span className="value">{activeNode?.name || t('dashboard.noNode')}</span>
                     </div>
                     
                     {isConnected && (
@@ -89,12 +89,12 @@ export default function Dashboard() {
                             <div className={`health-indicator ${isHealthy ? 'healthy' : 'unhealthy'}`}>
                                 <Heart size={16} className={isHealthy ? '' : 'broken'} />
                                 <span className="health-text">
-                                    {isHealthy ? '代理服务正常' : '代理服务异常'}
+                                    {isHealthy ? t('dashboard.healthy') : t('dashboard.unhealthy')}
                                 </span>
                             </div>
                             {lastHealthCheck && (
                                 <span className="health-time">
-                                    最后检查: {new Date(lastHealthCheck).toLocaleTimeString()}
+                                    {t('dashboard.lastCheck')}: {new Date(lastHealthCheck).toLocaleTimeString()}
                                 </span>
                             )}
                         </div>
@@ -105,21 +105,27 @@ export default function Dashboard() {
                     <div className="stat-item">
                         <div className="stat-icon"><Activity size={24} /></div>
                         <div className="stat-data">
-                            <span className="stat-label">今日流量</span>
-                            <span className="stat-value">{formatBytes(total.up + total.down)}</span>
+                            <span className="stat-label">{t('dashboard.todayTraffic')}</span>
+                            <div className="stat-value-group">
+                                <span className="stat-value-sub">↑ {formatBytes(total.up)}</span>
+                                <span className="stat-value-sub">↓ {formatBytes(total.down)}</span>
+                            </div>
                         </div>
                     </div>
                     <div className="stat-item">
                         <div className="stat-icon"><Zap size={24} /></div>
                         <div className="stat-data">
-                            <span className="stat-label">当前速度</span>
-                            <span className="stat-value text-success">{formatBytes(realtime.down)}/s</span>
+                            <span className="stat-label">{t('dashboard.currentSpeed')}</span>
+                            <div className="stat-value-group">
+                                <span className="stat-value-sub text-primary">↑ {formatBytes(realtime.up)}/s</span>
+                                <span className="stat-value-sub text-success">↓ {formatBytes(realtime.down)}/s</span>
+                            </div>
                         </div>
                     </div>
                     <div className="stat-item">
                         <div className="stat-icon"><ShieldCheck size={24} /></div>
                         <div className="stat-data">
-                            <span className="stat-label">活跃连接</span>
+                            <span className="stat-label">{t('dashboard.activeConnections')}</span>
                             <span className="stat-value text-primary">{realtime.connections}</span>
                         </div>
                     </div>

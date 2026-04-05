@@ -190,6 +190,17 @@
     font-weight: 600;
 }
 
+.stat-value-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.stat-value-sub {
+    font-size: 16px;
+    font-weight: 500;
+}
+
 .text-success {
     color: var(--color-success);
 }

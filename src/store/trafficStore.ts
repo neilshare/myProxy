@@ -14,13 +14,31 @@ interface TrafficState {
     isPolling: boolean;
     startPolling: () => Promise<void>;
     stopPolling: () => Promise<void>;
+    resetTotal: () => void;
 }
 
 let unlistenTraffic: UnlistenFn | null = null;
 
+// Initialize total from localStorage if it's the same day
+const getInitialTotal = () => {
+    const saved = localStorage.getItem('traffic_total');
+    if (saved) {
+        try {
+            const parsed = JSON.parse(saved);
+            const today = new Date().toDateString();
+            if (parsed.date === today) {
+                return { up: parsed.up, down: parsed.down };
+            }
+        } catch (e) {
+            console.error('Failed to parse saved traffic total', e);
+        }
+    }
+    return { up: 0, down: 0 };
+};
+
 export const useTrafficStore = create<TrafficState>((set, get) => ({
     realtime: { up: 0, down: 0, connections: 0 },
-    total: { up: 0, down: 0 },
+    total: getInitialTotal(),
     isPolling: false,
 
     startPolling: async () => {
@@ -30,17 +48,26 @@ export const useTrafficStore = create<TrafficState>((set, get) => ({
         try {
             await invoke('start_traffic_push');
             unlistenTraffic = await listen<TrafficData>('traffic-update', (event) => {
-                set((state) => ({
+                const state = get();
+                const newTotal = {
+                    up: state.total.up + event.payload.up,
+                    down: state.total.down + event.payload.down
+                };
+                
+                // Persist
+                localStorage.setItem('traffic_total', JSON.stringify({
+                    date: new Date().toDateString(),
+                    ...newTotal
+                }));
+
+                set({
                     realtime: {
                         up: event.payload.up,
                         down: event.payload.down,
                         connections: event.payload.connections || 0
                     },
-                    total: {
-                        up: state.total.up + event.payload.up,
-                        down: state.total.down + event.payload.down
-                    }
-                }));
+                    total: newTotal
+                });
             });
         } catch (e) {
             console.error('Failed to start traffic push', e);
@@ -59,5 +86,14 @@ export const useTrafficStore = create<TrafficState>((set, get) => ({
             console.error('Failed to stop traffic push', e);
         }
         set({ isPolling: false, realtime: { up: 0, down: 0, connections: 0 } });
+    },
+
+    resetTotal: () => {
+        const resetValue = { up: 0, down: 0 };
+        localStorage.setItem('traffic_total', JSON.stringify({
+            date: new Date().toDateString(),
+            ...resetValue
+        }));
+        set({ total: resetValue });
     }
 }));

@@ -9,59 +9,55 @@ static IS_POLLING: AtomicBool = AtomicBool::new(false);
 pub async fn start_traffic_push(app: AppHandle) -> Result<(), String> {
     if !IS_POLLING.swap(true, Ordering::Relaxed) {
         tauri::async_runtime::spawn(async move {
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_millis(500))
-                .build()
-                .unwrap_or_default();
-
+            let client = reqwest::Client::new();
             let mut consecutive_failures: u32 = 0;
 
             while IS_POLLING.load(Ordering::Relaxed) {
-                let mut up = 0;
-                let mut down = 0;
-                let mut connections = 0;
-                let mut request_ok = false;
+                // Fetch traffic — Clash API /traffic is a streaming SSE endpoint
+                match client.get("http://127.0.0.1:9090/traffic").send().await {
+                    Ok(mut resp) => {
+                        consecutive_failures = 0;
+                        while IS_POLLING.load(Ordering::Relaxed) {
+                            match resp.chunk().await {
+                                Ok(Some(chunk)) => {
+                                    if let Ok(text) = String::from_utf8(chunk.to_vec()) {
+                                        for line in text.lines().filter(|l| !l.is_empty()) {
+                                            if let Ok(json) = serde_json::from_str::<Value>(line) {
+                                                let up = json["up"].as_u64().unwrap_or(0);
+                                                let down = json["down"].as_u64().unwrap_or(0);
+                                                
+                                                // Fetch connections quickly
+                                                let mut connections = 0;
+                                                let conn_client = reqwest::Client::builder().timeout(Duration::from_millis(500)).build().unwrap_or_default();
+                                                if let Ok(c_resp) = conn_client.get("http://127.0.0.1:9090/connections").send().await {
+                                                    if let Ok(c_json) = c_resp.json::<Value>().await {
+                                                        if let Some(arr) = c_json["connections"].as_array() {
+                                                            connections = arr.len();
+                                                        }
+                                                    }
+                                                }
 
-                // Fetch traffic
-                if let Ok(resp) = client.get("http://127.0.0.1:9090/traffic").send().await {
-                    if let Ok(json) = resp.json::<Value>().await {
-                        up = json["up"].as_u64().unwrap_or(0);
-                        down = json["down"].as_u64().unwrap_or(0);
-                        request_ok = true;
-                    }
-                }
-
-                // Fetch connections
-                if let Ok(resp) = client.get("http://127.0.0.1:9090/connections").send().await {
-                    if let Ok(json) = resp.json::<Value>().await {
-                        if let Some(arr) = json["connections"].as_array() {
-                            connections = arr.len();
+                                                let _ = app.emit("traffic-update", serde_json::json!({
+                                                    "up": up,
+                                                    "down": down,
+                                                    "connections": connections
+                                                }));
+                                            }
+                                        }
+                                    }
+                                },
+                                Ok(None) => break, // stream closed
+                                Err(_) => break, // error reading chunk
+                            }
                         }
-                        request_ok = true;
-                    }
-                }
-
-                let _ = app.emit("traffic-update", serde_json::json!({
-                    "up": up,
-                    "down": down,
-                    "connections": connections
-                }));
-
-                // R-3: Error recovery — back off or stop on consecutive failures
-                if request_ok {
-                    consecutive_failures = 0;
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                } else {
-                    consecutive_failures += 1;
-                    if consecutive_failures >= 15 {
-                        // Too many failures, auto-stop
-                        IS_POLLING.store(false, Ordering::Relaxed);
-                        log::warn!("Traffic push auto-stopped after {} consecutive failures", consecutive_failures);
-                        break;
-                    } else if consecutive_failures >= 5 {
-                        // Back off to 5s interval
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                    } else {
+                    },
+                    Err(_) => {
+                        consecutive_failures += 1;
+                        if consecutive_failures >= 15 {
+                            IS_POLLING.store(false, Ordering::Relaxed);
+                            log::warn!("Traffic push auto-stopped after {} consecutive failures", consecutive_failures);
+                            break;
+                        }
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
                 }
@@ -103,12 +99,11 @@ pub async fn get_connections() -> Result<Value, String> {
     match client.get("http://127.0.0.1:9090/connections").send().await {
         Ok(resp) => {
             let json = resp.json::<Value>().await.map_err(|e| e.to_string())?;
-            if let Some(arr) = json["connections"].as_array() {
-                Ok(serde_json::Value::Array(arr.clone()))
-            } else {
-                Ok(serde_json::json!([]))
-            }
+            Ok(json)
         },
-        Err(_) => Ok(serde_json::json!([])),
+        Err(e) => {
+            log::error!("Failed to fetch connections: {}", e);
+            Ok(serde_json::json!({ "connections": [] }))
+        },
     }
 }

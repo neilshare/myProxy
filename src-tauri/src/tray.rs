@@ -1,63 +1,87 @@
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-    AppHandle, Manager, Emitter
+    menu::{Menu, MenuItem, CheckMenuItem, MenuEvent},
+    tray::{TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, Emitter, Wry
 };
 use crate::core::singbox::SingBoxManager;
 
 pub fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let show_i = MenuItem::with_id(app, "show", "Open myProxy", true, None::<&str>)?;
+    let handle = app.handle();
+    let tray_menu = create_tray_menu(handle, "off", false)?;
     
-    let mode_off = MenuItem::with_id(app, "mode_off", "Mode: Direct (Off)", true, None::<&str>)?;
-    let mode_system = MenuItem::with_id(app, "mode_system", "Mode: System Proxy", true, None::<&str>)?;
-    let mode_tun = MenuItem::with_id(app, "mode_tun", "Mode: TUN", true, None::<&str>)?;
-    
-    let menu = Menu::with_items(app, &[&show_i, &mode_off, &mode_system, &mode_tun, &quit_i])?;
-
-    TrayIconBuilder::new()
-        .menu(&menu)
-        // using the default app icon here
+    let _tray = TrayIconBuilder::<Wry>::with_id("main-tray")
+        .menu(&tray_menu)
         .icon(app.default_window_icon().unwrap().clone())
-        .on_menu_event(|app: &AppHandle, event| match event.id.as_ref() {
+        .on_menu_event(|handle: &AppHandle<Wry>, event: MenuEvent| match event.id.as_ref() {
             "quit" => {
-                // C-2: Spawn async task to avoid deadlock on Mutex-guarded stop()
-                let handle = app.clone();
+                let h = handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Some(manager) = handle.try_state::<SingBoxManager>() {
+                    if let Some(manager) = h.try_state::<SingBoxManager>() {
                         let _ = manager.stop().await;
                     }
                     let _ = crate::core::sysproxy::disable_system_proxy();
-                    handle.cleanup_before_exit();
-                    handle.exit(0);
+                    h.cleanup_before_exit();
+                    h.exit(0);
                 });
             }
             "show" => {
-                if let Some(window) = app.get_webview_window("main") {
+                if let Some(window) = handle.get_webview_window("main") {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
             }
-            "mode_off" => { let _ = app.emit("tray-mode-switch", "off"); }
-            "mode_system" => { let _ = app.emit("tray-mode-switch", "system"); }
-            "mode_tun" => { let _ = app.emit("tray-mode-switch", "tun"); }
+            "mode_off" => { let _ = handle.emit("tray-mode-switch", "off"); }
+            "mode_system" => { let _ = handle.emit("tray-mode-switch", "system"); }
+            "mode_tun" => { let _ = handle.emit("tray-mode-switch", "tun"); }
             _ => {}
         })
-        .on_tray_icon_event(|tray, event| {
-            if let tauri::tray::TrayIconEvent::Click {
+        .on_tray_icon_event(|tray, event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
                 button: tauri::tray::MouseButton::Left,
                 button_state: tauri::tray::MouseButtonState::Up,
                 ..
             } = event
             {
-                let app = tray.app_handle();
-                if let Some(window) = app.get_webview_window("main") {
+                let handle = tray.app_handle();
+                if let Some(window) = handle.get_webview_window("main") {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
             }
         })
-        .build(app)?;
+        .build(handle)?;
 
     Ok(())
+}
+
+/// Create the tray menu with proper checkmarks
+fn create_tray_menu(handle: &AppHandle<Wry>, mode: &str, connected: bool) -> tauri::Result<Menu<Wry>> {
+    let show_i = MenuItem::with_id(handle, "show", "Open myProxy", true, None::<&str>)?;
+    let status_text = if connected { format!("Status: Connected ({})", mode.to_uppercase()) } else { "Status: Disconnected".to_string() };
+    let status_i = MenuItem::with_id(handle, "status", &status_text, false, None::<&str>)?;
+    
+    let sep1 = tauri::menu::PredefinedMenuItem::separator(handle)?;
+    
+    let mode_off = CheckMenuItem::with_id(handle, "mode_off", "Mode: Direct (Off)", true, mode == "off" || mode == "rule", None::<&str>)?;
+    let mode_system = CheckMenuItem::with_id(handle, "mode_system", "Mode: System Proxy", true, mode == "system", None::<&str>)?;
+    let mode_tun = CheckMenuItem::with_id(handle, "mode_tun", "Mode: TUN", true, mode == "tun", None::<&str>)?;
+    
+    let sep2 = tauri::menu::PredefinedMenuItem::separator(handle)?;
+    let quit_i = MenuItem::with_id(handle, "quit", "Quit", true, None::<&str>)?;
+    
+    Menu::with_items(handle, &[&show_i, &status_i, &sep1, &mode_off, &mode_system, &mode_tun, &sep2, &quit_i])
+}
+
+/// Sync the tray menu items with the current application state
+pub fn update_tray_menu(handle: &AppHandle<Wry>, mode: &str, connected: bool) {
+    if let Some(tray) = handle.tray_by_id("main-tray") {
+        match create_tray_menu(handle, mode, connected) {
+            Ok(menu) => {
+                let _ = tray.set_menu(Some(menu));
+            }
+            Err(e) => {
+                log::error!("Failed to create tray menu: {}", e);
+            }
+        }
+    }
 }

@@ -15,6 +15,8 @@ interface SettingsState {
     allowLan: boolean;
     autoStart: boolean;
     maxLogEntries: number;
+    trafficTickRate: number;
+    proxiesViewMode: 'grid' | 'list';
     setTheme: (theme: Theme) => void;
     setLanguage: (lang: string) => void;
     setDnsRemote: (dns: string) => void;
@@ -24,36 +26,51 @@ interface SettingsState {
     setAllowLan: (allow: boolean) => void;
     setAutoStart: (autoStart: boolean) => void;
     setMaxLogEntries: (maxEntries: number) => void;
+    setTrafficTickRate: (tickRate: number) => void;
+    setProxiesViewMode: (mode: 'grid' | 'list') => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
     persist(
-        (set) => ({
-            theme: 'dark',
-            language: 'zh-CN',
-            dnsRemote: 'tls://8.8.8.8',
-            dnsLocal: '223.5.5.5',
-            socksPort: 2080,
-            mixedPort: 2081,
-            allowLan: true,
-            autoStart: false,
-            maxLogEntries: 1000,
-            setTheme: (theme) => set({ theme }),
-            setLanguage: (language) => {
-                i18n.changeLanguage(language);
-                set({ language });
-            },
-            setDnsRemote: (dnsRemote) => set({ dnsRemote }),
-            setDnsLocal: (dnsLocal) => set({ dnsLocal }),
-            setSocksPort: (socksPort) => set({ socksPort }),
-            setMixedPort: (mixedPort) => set({ mixedPort }),
-            setAllowLan: (allowLan) => set({ allowLan }),
-            setAutoStart: (autoStart) => {
-                set({ autoStart });
-                invoke('set_auto_start', { enable: autoStart }).catch(console.error);
-            },
-            setMaxLogEntries: (maxLogEntries) => set({ maxLogEntries }),
-        }),
+        (set) => {
+            // Detect system language
+            const getInitialLanguage = () => {
+                const navLang = window.navigator.language;
+                if (navLang.startsWith('zh')) return 'zh-CN';
+                return 'en-US';
+            };
+
+            return {
+                theme: 'dark',
+                language: getInitialLanguage(),
+                dnsRemote: 'tls://8.8.8.8',
+                dnsLocal: '223.5.5.5',
+                socksPort: 2080,
+                mixedPort: 2081,
+                allowLan: true,
+                autoStart: false,
+                maxLogEntries: 1000,
+                trafficTickRate: 200,
+                proxiesViewMode: 'grid',
+                setTheme: (theme) => set({ theme }),
+                setLanguage: (language) => {
+                    i18n.changeLanguage(language);
+                    set({ language });
+                },
+                setDnsRemote: (dnsRemote) => set({ dnsRemote }),
+                setDnsLocal: (dnsLocal) => set({ dnsLocal }),
+                setSocksPort: (socksPort) => set({ socksPort }),
+                setMixedPort: (mixedPort) => set({ mixedPort }),
+                setAllowLan: (allowLan) => set({ allowLan }),
+                setAutoStart: (autoStart) => {
+                    set({ autoStart });
+                    invoke('set_auto_start', { enable: autoStart }).catch(console.error);
+                },
+                setMaxLogEntries: (maxLogEntries) => set({ maxLogEntries }),
+                setTrafficTickRate: (trafficTickRate) => set({ trafficTickRate }),
+                setProxiesViewMode: (proxiesViewMode) => set({ proxiesViewMode }),
+            };
+        },
         {
             name: 'myproxy-settings-storage',
             storage: createJSONStorage(() => localStorage),

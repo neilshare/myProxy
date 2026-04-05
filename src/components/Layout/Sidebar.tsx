@@ -44,7 +44,7 @@ export function Sidebar() {
                     onClick={() => toggleConnect()}
                 >
                     <Power size={18} />
-                    <span>{isConnected ? '已连接' : '点击连接'}</span>
+                    <span>{isConnected ? t('nav.connected') : t('nav.clickToConnect')}</span>
                 </button>
                 <p className="author-info">Author: Neil Z</p>
             </div>

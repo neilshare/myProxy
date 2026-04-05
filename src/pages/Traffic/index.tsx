@@ -2,14 +2,20 @@ import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tool
 import { useState, useEffect } from 'react';
 import { useTrafficStore } from '../../store/trafficStore';
 import { useProxyStore } from '../../store/proxyStore';
+import { useSettingsStore } from '../../store/settingsStore';
+import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import './Traffic.css';
 
 interface Connection {
     id: string;
-    host: string;
-    network: string;
-    process: string;
+    metadata: {
+        host: string;
+        network: string;
+        destinationIP: string;
+        destinationPort: string;
+        type: string;
+    };
     upload: number;
     download: number;
     rule: string;
@@ -24,11 +30,14 @@ interface TrafficPoint {
 }
 
 export default function Traffic() {
+    const { t, i18n } = useTranslation();
     const { realtime, total, isPolling, startPolling, stopPolling } = useTrafficStore();
     const { isConnected } = useProxyStore();
     const [trafficData, setTrafficData] = useState<TrafficPoint[]>([]);
     const [connections, setConnections] = useState<Connection[]>([]);
     const [showConnections, setShowConnections] = useState(false);
+
+    const timeLocale = i18n.language === 'zh-CN' ? 'zh-CN' : 'en-US';
 
     // Initialize traffic data with empty points
     useEffect(() => {
@@ -37,13 +46,13 @@ export default function Traffic() {
         for (let i = 6; i >= 0; i--) {
             const time = new Date(now.getTime() - i * 5000);
             initialData.push({
-                time: time.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+                time: time.toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
                 upload: 0,
                 download: 0
             });
         }
         setTrafficData(initialData);
-    }, []);
+    }, [timeLocale]);
 
     // Start/stop polling based on connection state
     useEffect(() => {
@@ -57,21 +66,28 @@ export default function Traffic() {
         };
     }, [isConnected, isPolling, startPolling, stopPolling]);
 
-    // Update traffic chart data
+    const { trafficTickRate } = useSettingsStore();
+
+    // Update traffic chart data periodically to avoid jumps and properly drop to 0
     useEffect(() => {
-        if (realtime.up > 0 || realtime.down > 0) {
+        if (!isPolling) return;
+        
+        const interval = setInterval(() => {
+            const currentRealtime = useTrafficStore.getState().realtime;
             setTrafficData(prev => {
                 const newData = [...prev.slice(1)];
                 const now = new Date();
                 newData.push({
-                    time: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-                    upload: realtime.up,
-                    download: realtime.down
+                    time: now.toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 1 }),
+                    upload: currentRealtime.up,
+                    download: currentRealtime.down
                 });
                 return newData;
             });
-        }
-    }, [realtime.up, realtime.down]);
+        }, trafficTickRate); 
+        
+        return () => clearInterval(interval);
+    }, [isPolling, trafficTickRate, timeLocale]);
 
     // Fetch connections periodically
     useEffect(() => {
@@ -105,23 +121,31 @@ export default function Traffic() {
         return formatBytes(bytes) + '/s';
     };
 
+    const formatSpeedTick = (value: number) => {
+        if (value === 0) return '0';
+        const k = 1024;
+        const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+        const i = Math.floor(Math.log(value) / Math.log(k));
+        return `${(value / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
+    };
+
     return (
         <div className="traffic-container animate-fade-in">
             <div className="traffic-header">
-                <h1>网络流量监控</h1>
+                <h1>{t('traffic.title')}</h1>
                 <div className="traffic-stats">
                     <div className="stat">
-                        <span className="stat-label">上传</span>
+                        <span className="stat-label">{t('traffic.upload')}</span>
                         <span className="stat-value">{formatSpeed(realtime.up)}</span>
-                        <span className="stat-total">总计: {formatBytes(total.up)}</span>
+                        <span className="stat-total">{t('traffic.total')}: {formatBytes(total.up)}</span>
                     </div>
                     <div className="stat">
-                        <span className="stat-label">下载</span>
+                        <span className="stat-label">{t('traffic.download')}</span>
                         <span className="stat-value">{formatSpeed(realtime.down)}</span>
-                        <span className="stat-total">总计: {formatBytes(total.down)}</span>
+                        <span className="stat-total">{t('traffic.total')}: {formatBytes(total.down)}</span>
                     </div>
                     <div className="stat">
-                        <span className="stat-label">连接数</span>
+                        <span className="stat-label">{t('traffic.connections')}</span>
                         <span className="stat-value">{realtime.connections}</span>
                     </div>
                 </div>
@@ -132,7 +156,7 @@ export default function Traffic() {
                     className={`toggle-btn ${showConnections ? 'active' : ''}`}
                     onClick={() => setShowConnections(!showConnections)}
                 >
-                    {showConnections ? '隐藏连接详情' : '显示连接详情'}
+                    {showConnections ? t('traffic.hideDetails') : t('traffic.showDetails')}
                 </button>
             </div>
 
@@ -149,15 +173,17 @@ export default function Traffic() {
                                 <stop offset="95%" stopColor="#58A6FF" stopOpacity={0} />
                             </linearGradient>
                         </defs>
-                        <XAxis dataKey="time" stroke="var(--text-muted)" fontSize={12} tickMargin={10} />
-                        <YAxis stroke="var(--text-muted)" fontSize={12} tickFormatter={(val) => `${val} KB/s`} />
+                        <XAxis dataKey="time" stroke="var(--text-muted)" fontSize={12} tickMargin={10} minTickGap={30} />
+                        <YAxis stroke="var(--text-muted)" fontSize={12} tickFormatter={formatSpeedTick} width={80} />
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" vertical={false} />
                         <Tooltip
                             contentStyle={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)', borderRadius: '8px' }}
                             itemStyle={{ color: 'var(--text-main)' }}
+                            formatter={(value: any, name: any) => [formatSpeed(Number(value) || 0), name]}
+                            labelFormatter={(label) => `${t('traffic.time')}: ${label}`}
                         />
-                        <Area type="monotone" dataKey="download" stroke="#3FB950" fillOpacity={1} fill="url(#colorDown)" name="下载" />
-                        <Area type="monotone" dataKey="upload" stroke="#58A6FF" fillOpacity={1} fill="url(#colorUp)" name="上传" />
+                        <Area type="monotone" dataKey="download" stroke="#3FB950" fillOpacity={1} fill="url(#colorDown)" name={t('traffic.download')} isAnimationActive={false} />
+                        <Area type="monotone" dataKey="upload" stroke="#58A6FF" fillOpacity={1} fill="url(#colorUp)" name={t('traffic.upload')} isAnimationActive={false} />
                     </AreaChart>
                 </ResponsiveContainer>
             </div>
@@ -165,26 +191,38 @@ export default function Traffic() {
             {showConnections && (
                 <div className="connections-panel">
                     <div className="connections-header">
-                        <h3>活跃连接</h3>
-                        <span className="connection-count">{connections.length} 个连接</span>
+                        <h3>{t('traffic.activeConnections')}</h3>
+                        <span className="connection-count">{connections.length} {t('traffic.count')}</span>
                     </div>
                     {connections.length === 0 ? (
-                        <div className="no-connections">暂无活跃连接</div>
+                        <div className="no-connections">{t('traffic.noConnections')}</div>
                     ) : (
                         <div className="connections-list">
                             {connections.map((conn) => (
                                 <div key={conn.id} className="connection-item">
                                     <div className="connection-main">
-                                        <span className="connection-host">{conn.host}</span>
-                                        <span className="connection-process">{conn.process || 'N/A'}</span>
+                                        <span className="connection-host">
+                                            {conn.metadata.host || conn.metadata.destinationIP}
+                                        </span>
+                                        <span className="connection-dest">
+                                            {conn.metadata.destinationIP}:{conn.metadata.destinationPort}
+                                        </span>
                                     </div>
                                     <div className="connection-details">
-                                        <span className="connection-network">{conn.network}</span>
+                                        <span className="connection-network">
+                                            {conn.metadata.network.toUpperCase()} ({conn.metadata.type})
+                                        </span>
                                         <span className="connection-rule">{conn.rule}</span>
                                         <span className="connection-traffic">
                                             ↑{formatBytes(conn.upload)} ↓{formatBytes(conn.download)}
                                         </span>
-                                        <span className="connection-time">{conn.start}</span>
+                                        <span className="connection-time">
+                                            {new Date(conn.start).toLocaleTimeString(timeLocale, {
+                                                hour: '2-digit',
+                                                minute: '2-digit',
+                                                second: '2-digit'
+                                            })}
+                                        </span>
                                     </div>
                                 </div>
                             ))}

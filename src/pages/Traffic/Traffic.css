@@ -165,16 +165,15 @@
     font-size: 14px;
 }
 
-.connection-process {
-    font-size: 12px;
-    color: var(--color-primary);
-    background: rgba(88, 166, 255, 0.1);
-    padding: 2px 8px;
-    border-radius: 4px;
+.connection-dest {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
 }
 
 .connection-details {
     display: flex;
+    align-items: center;
     gap: 12px;
     font-size: 12px;
     color: var(--text-secondary);

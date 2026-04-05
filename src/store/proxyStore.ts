@@ -70,17 +70,18 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
         if (isConnected) {
             logStore.addOperationLog('模式切换中，正在重启代理引擎...');
             try {
-                const nodes = useNodeStore.getState().nodes;
-                const node = nodes.find(n => n.id === activeNodeId);
+                const nodeId = activeNodeId;
                 const appConfig: any = await invoke('get_app_config');
                 
                 await invoke('restart_proxy', {
                     mode,
-                    nodeConfig: node?.config,
+                    nodeId,
                     dnsConfig: {},
-                    portConfig: appConfig.default_ports,
-                    globalProxy
+                    portConfig: appConfig.default_ports
                 });
+                
+                // Sync settings after restart
+                await invoke('update_proxy_settings', { nodeId, globalProxy });
                 logStore.addOperationLog('代理模式切换完成');
             } catch (e) {
                 logStore.addErrorLog('模式切换失败', String(e));
@@ -98,23 +99,29 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
         logStore.addOperationLog(`全局代理已${globalProxy ? '启用' : '禁用'}`);
 
         if (isConnected) {
-            logStore.addOperationLog('全局代理设置变更中，正在重启代理引擎...');
+            logStore.addOperationLog('正在通过 API 热重载全局代理设置...');
             try {
-                const nodes = useNodeStore.getState().nodes;
-                const node = nodes.find(n => n.id === activeNodeId);
-                const appConfig: any = await invoke('get_app_config');
-
-                await invoke('restart_proxy', {
-                    mode,
-                    nodeConfig: node?.config,
-                    dnsConfig: {},
-                    portConfig: appConfig.default_ports,
+                await invoke('update_proxy_settings', {
+                    nodeId: activeNodeId,
                     globalProxy
                 });
-                logStore.addOperationLog('全局代理设置变更完成');
+                logStore.addOperationLog('全局代理设置已热重载');
             } catch (e) {
-                logStore.addErrorLog('全局代理设置变更失败', String(e));
-                set({ isConnected: false });
+                logStore.addErrorLog('全局代理设置热重载失败，正在尝试全量重启...', String(e));
+                // Fallback to restart if API fails
+                try {
+                    const appConfig: any = await invoke('get_app_config');
+                    await invoke('restart_proxy', {
+                        mode,
+                        nodeId: activeNodeId,
+                        dnsConfig: {},
+                        portConfig: appConfig.default_ports
+                    });
+                    logStore.addOperationLog('全量重启完成');
+                } catch (restartErr) {
+                    logStore.addErrorLog('全量重启也失败了', String(restartErr));
+                    set({ isConnected: false });
+                }
             }
         }
     },
@@ -136,23 +143,31 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
         logStore.addOperationLog(`已选择节点: ${selectedNode.name}`, 
             `类型: ${selectedNode.type}, ID: ${nodeId}`);
 
-        // 2. If connected, restart engine to apply new node
+        // 2. If connected, hot-reload node via API
         if (isConnected) {
-            logStore.addOperationLog('节点切换中，正在重启代理引擎...');
+            logStore.addOperationLog('正在通过 API 热切换节点...');
             try {
-                const appConfig: any = await invoke('get_app_config');
-                
-                await invoke('restart_proxy', {
-                    mode,
-                    nodeConfig: selectedNode.config,
-                    dnsConfig: {},
-                    portConfig: appConfig.default_ports,
+                await invoke('update_proxy_settings', {
+                    nodeId,
                     globalProxy
                 });
-                logStore.addOperationLog('节点切换完成');
+                logStore.addOperationLog('节点已成功热切换');
             } catch (e) {
-                logStore.addErrorLog('节点切换失败', String(e));
-                set({ isConnected: false });
+                logStore.addErrorLog('节点热切换失败，正在尝试全量重启...', String(e));
+                // Fallback to restart
+                try {
+                    const appConfig: any = await invoke('get_app_config');
+                    await invoke('restart_proxy', {
+                        mode,
+                        nodeId,
+                        dnsConfig: {},
+                        portConfig: appConfig.default_ports
+                    });
+                    logStore.addOperationLog('全量重启完成');
+                } catch (restartErr) {
+                    logStore.addErrorLog('全量重启也失败了', String(restartErr));
+                    set({ isConnected: false });
+                }
             }
         }
     },
@@ -185,11 +200,17 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
 
                 await invoke('start_proxy', {
                     mode,
-                    nodeConfig: selectedNode.config,
+                    nodeId: activeNodeId,
                     dnsConfig,
-                    portConfig,
+                    portConfig
+                });
+
+                // Important: Sync the runtime settings (node and global mode) immediately after start
+                await invoke('update_proxy_settings', {
+                    nodeId: activeNodeId,
                     globalProxy
                 });
+
                 set({ isConnected: true });
                 logStore.addOperationLog('代理连接成功');
                 // 启动健康检查

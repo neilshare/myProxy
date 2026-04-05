@@ -21,6 +21,8 @@ interface NodeState {
     deleteNode: (id: string) => void;
     addNodeFromUri: (uri: string) => Promise<boolean>;
     pingAll: () => Promise<void>;
+    pingNodes: (ids: string[]) => Promise<void>;
+    deleteNodes: (ids: string[]) => Promise<void>;
 }
 
 export const useNodeStore = create<NodeState>((set, get) => ({
@@ -159,6 +161,27 @@ export const useNodeStore = create<NodeState>((set, get) => ({
         await Promise.all(nodes.map(node => testLatency(node.id)));
 
         logStore.addOperationLog('批量延迟测试完成');
+    },
+    
+    pingNodes: async (ids) => {
+        const { testLatency } = get();
+        const logStore = useLogStore.getState();
+        logStore.addOperationLog(`开始批量测试 ${ids.length} 个指定的节点`);
+        await Promise.all(ids.map(id => testLatency(id)));
+        logStore.addOperationLog('指定节点批量测速完成');
+    },
+
+    deleteNodes: async (ids) => {
+        const { deleteNode } = get();
+        const logStore = useLogStore.getState();
+        logStore.addOperationLog(`正在批量删除 ${ids.length} 个节点`);
+        
+        // Sequence to avoid potential state race conditions with active node switching
+        for (const id of ids) {
+            await deleteNode(id);
+        }
+        
+        logStore.addOperationLog('批量删除节点完成');
     },
 }));
 
