@@ -149,6 +149,7 @@ pub async fn refresh_rule_subscription(app: AppHandle, tag: String, url: String)
     Ok(())
 }
 
+
 #[command]
 pub async fn get_rule_set_content(url: String) -> Result<String, String> {
     let client = reqwest::Client::builder()
@@ -165,4 +166,49 @@ pub async fn get_rule_set_content(url: String) -> Result<String, String> {
 
     let text = resp.text().await.map_err(|e| format!("Decode failed: {}", e))?;
     Ok(text)
+}
+
+
+#[command]
+pub fn get_routing_settings(app: AppHandle) -> Result<Value, String> {
+    let app_dir = app.path().app_config_dir()
+        .map_err(|_| "Failed to get config dir".to_string())?;
+
+    let path = app_dir.join("routing_settings.json");
+    if !path.exists() {
+        let defaults = json!({
+            "bypass_cn": true,
+            "bypass_lan": true,
+            "china_dns": true
+        });
+        return Ok(defaults);
+    }
+
+    let content = fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read routing settings: {}", e))?;
+
+    let settings: Value = serde_json::from_str(&content)
+        .map_err(|e| format!("Failed to parse routing settings: {}", e))?;
+
+    Ok(settings)
+}
+
+#[command]
+pub fn save_routing_settings(app: AppHandle, settings: Value) -> Result<(), String> {
+    let app_dir = app.path().app_config_dir()
+        .map_err(|_| "Failed to get config dir".to_string())?;
+
+    if !app_dir.exists() {
+        let _ = fs::create_dir_all(&app_dir);
+    }
+
+    let path = app_dir.join("routing_settings.json");
+    let content = serde_json::to_string_pretty(&settings)
+        .map_err(|e| format!("Failed to serialize routing settings: {}", e))?;
+
+    fs::write(&path, content)
+        .map_err(|e| format!("Failed to write routing settings file: {}", e))?;
+
+    log::info!("Saved routing settings: {:?}", settings);
+    Ok(())
 }

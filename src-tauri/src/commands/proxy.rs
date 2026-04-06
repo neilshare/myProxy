@@ -47,11 +47,17 @@ async fn prepare_config(
     // Fetch all nodes
     let all_nodes = crate::commands::subscription::get_nodes(app.clone(), node_state).await?;
 
-    // Fetch user rules & rule subscriptions
+    // Fetch user rules, rule subscriptions, and routing settings
     let user_rules = crate::commands::rules::get_rules(app.clone())
         .unwrap_or_else(|_| vec![]);
     let rule_subs = crate::commands::rules::get_rule_subscriptions(app.clone())
         .unwrap_or_else(|_| vec![]);
+    let routing_settings = crate::commands::rules::get_routing_settings(app.clone())
+        .unwrap_or_else(|_| serde_json::json!({
+            "bypass_cn": true,
+            "bypass_lan": true,
+            "china_dns": true
+        }));
 
     // Ensure Geo data files exist
     ensure_geo_files(&app_dir).await.map_err(|e| format!("无法获取Geo数据库文件: {}", e))?;
@@ -65,6 +71,7 @@ async fn prepare_config(
         rule_subs,
         dns_config,
         port_config,
+        routing_settings,
         &app_dir,
     ).map_err(|e| format!("配置生成失败: {}", e))?;
 
@@ -83,7 +90,7 @@ async fn wait_for_ready(mode: &str, port_config: &Value) -> Result<(), String> {
         return Ok(());
     }
 
-    let http_port = port_config.get("http").and_then(|v| v.as_u64()).unwrap_or(7890) as u16;
+    let http_port = port_config.get("http").and_then(|v| v.as_u64()).unwrap_or(27890) as u16;
     let max_retries = 30;
     let mut retries = 0;
 
@@ -114,10 +121,12 @@ async fn wait_for_ready(mode: &str, port_config: &Value) -> Result<(), String> {
 
 /// Step 7: Configure system proxy settings
 fn configure_system_proxy(mode: &str, port_config: &Value) -> Result<(), String> {
-    if mode == "system" {
-        let http_port = port_config.get("http").and_then(|v| v.as_u64()).unwrap_or(7890) as u16;
+    // Enable system proxy for non-TUN, non-Direct modes
+    if mode == "system" || mode == "rule" || mode == "global" {
+        let http_port = port_config.get("http").and_then(|v| v.as_u64()).unwrap_or(27890) as u16;
+        
         let proxy_address = format!("http=127.0.0.1:{};https=127.0.0.1:{}", http_port, http_port);
-        log::info!("正在启用系统代理: {}", proxy_address);
+        log::info!("正在为 {} 模式启用系统代理: {}", mode, proxy_address);
 
         let bypass = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
 
@@ -136,6 +145,7 @@ fn configure_system_proxy(mode: &str, port_config: &Value) -> Result<(), String>
             }
         }
     } else {
+        log::info!("模式为 {}，正在禁用系统代理", mode);
         let _ = crate::core::sysproxy::disable_system_proxy();
     }
 
@@ -187,6 +197,9 @@ pub async fn start_proxy(
         let config_path_str = config_path.to_str().ok_or("无效的路径字符串")?;
         manager.start(&app, config_path_str, &mode).await?;
 
+        // Step 5.5: Allow a small window for the Clash API to initialize (R-1)
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+
         // Step 6: wait for ready
         wait_for_ready(&mode, &port_config).await?;
 
@@ -205,13 +218,18 @@ pub async fn start_proxy(
                 *lifecycle = ProxyLifecycle::Running { mode: mode.clone(), pid: None };
                 log::info!("Proxy lifecycle: {}", *lifecycle);
                 // Update tray
-                update_tray_menu(&app, &mode, true);
+                let lang = state.language.lock().await.clone();
+                update_tray_menu(&app, &mode, true, &lang);
             }
             Err(msg) => {
+                // Cleanup partial startup failures (zombies)
+                let _ = manager.stop().await;
+                
                 *lifecycle = ProxyLifecycle::Error { message: msg.clone() };
                 log::error!("Proxy lifecycle: {}", *lifecycle);
                 // Update tray
-                update_tray_menu(&app, "off", false);
+                let lang = state.language.lock().await.clone();
+                update_tray_menu(&app, "off", false, &lang);
             }
         }
     }
@@ -264,7 +282,8 @@ pub async fn stop_proxy(
 
     log::info!("已停止sing-box");
     // Update tray
-    update_tray_menu(&app, "off", false);
+    let lang = state.language.lock().await.clone();
+    update_tray_menu(&app, "off", false, &lang);
     Ok(())
 }
 
@@ -318,8 +337,8 @@ pub async fn update_proxy_settings(
     // 2. Update selected node
     if !node_id.is_empty() {
         if let Err(e) = manager.update_clash_proxy(&node_id).await {
-            log::error!("Failed to update clash proxy via API: {}", e);
-            return Err(e);
+            log::error!("Failed to update clash proxy via API (node={}): {}", node_id, e);
+            return Err(format!("无法切换节点: {}", e));
         }
     }
 
@@ -401,7 +420,7 @@ pub fn get_proxy_state(app: AppHandle) -> Result<Value, String> {
 /// 检查代理服务健康状态 (I-1: accept port from frontend)
 #[command]
 pub async fn check_proxy_health(manager: State<'_, SingBoxManager>, port: Option<u16>) -> Result<Value, String> {
-    let http_port = port.unwrap_or(7890);
+    let http_port = port.unwrap_or(27890);
     
     match manager.check_health(http_port).await {
         Ok(true) => {
@@ -521,8 +540,8 @@ async fn ensure_geo_files(app_dir: &std::path::Path) -> Result<(), String> {
 pub fn get_app_config() -> Result<Value, String> {
     Ok(serde_json::json!({
         "default_ports": {
-            "http": 7890,
-            "socks": 7891
+            "http": 27890,
+            "socks": 27891
         },
         "tun_mtu": 9000,
         "tun_ipv4": "198.18.0.1/15",

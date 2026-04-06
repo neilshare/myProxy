@@ -1,12 +1,11 @@
 @import './variables.css';
 @import './animations.css';
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap');
-
 * {
     box-sizing: border-box;
     margin: 0;
     padding: 0;
+    outline-color: var(--color-primary-glow);
 }
 
 body {
@@ -16,34 +15,33 @@ body {
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
+    user-select: none;
 }
 
-h1,
-h2,
-h3,
-h4,
-h5,
-h6 {
+h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-heading);
     font-weight: 600;
+    letter-spacing: -0.02em;
 }
 
-
-a {
-    color: var(--color-primary);
-    text-decoration: none;
-}
-
-button {
+a, button, select, input[type="checkbox"], input[type="radio"], .clickable {
     cursor: pointer;
-    font-family: inherit;
-    border: none;
-    background: none;
+    transition: var(--transition-fast);
 }
 
+button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+input[type="text"], input[type="number"], textarea {
+    font-family: inherit;
+}
+
+/* Custom Scrollbar */
 ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -52,9 +50,15 @@ button {
 
 ::-webkit-scrollbar-thumb {
     background: var(--border-color);
-    border-radius: 4px;
+    border-radius: 10px;
+    transition: var(--transition-fast);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: var(--text-muted);
+    background: var(--text-dim);
+}
+
+::selection {
+    background: var(--color-primary-glow);
+    color: var(--text-main);
 }

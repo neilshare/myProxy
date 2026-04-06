@@ -2,14 +2,24 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRuleStore, type RouteRule, type RuleSubscription } from '../../store/ruleStore';
 import { useProxyStore } from '../../store/proxyStore';
-import { Plus, X, Globe, RefreshCcw, Eye, Loader2 } from 'lucide-react';
+import { Plus, X, Globe, RefreshCcw, Eye, Loader2, Trash2 } from 'lucide-react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './Rules.css';
 
 export default function Rules() {
     const { t } = useTranslation();
-    const { rules, ruleSubscriptions, fetchRules, saveRules, saveRuleSubscriptions, refreshSubscription, getRuleContent } = useRuleStore();
+    const { 
+        rules, 
+        ruleSubscriptions, 
+        routingSettings,
+        fetchRules, 
+        saveRules, 
+        saveRuleSubscriptions, 
+        saveRoutingSettings,
+        refreshSubscription, 
+        getRuleContent 
+    } = useRuleStore();
     const { globalProxy, toggleGlobalProxy } = useProxyStore();
     const [isAddDialogOpen, setIsAddDialogOpen] = useState<'rule' | 'sub' | null>(null);
     const [previewContent, setPreviewContent] = useState<string | null>(null);
@@ -107,6 +117,54 @@ export default function Rules() {
                     </button>
                 </div>
             </div>
+            {/* Quick Configuration Section */}
+            <div className="section-title">{t('rules.quickConfig')}</div>
+            <div className="quick-config-card glass-panel">
+                <div className="config-item">
+                    <div className="config-info">
+                        <span className="config-name">{t('rules.bypassCn')}</span>
+                        <span className="config-desc">绕过中国大陆流量 (GeoIP/GeoSite CN)</span>
+                    </div>
+                    <label className="glass-switch">
+                        <input 
+                            type="checkbox" 
+                            checked={routingSettings.bypass_cn} 
+                            onChange={(e) => saveRoutingSettings({ ...routingSettings, bypass_cn: e.target.checked })} 
+                        />
+                        <span className="glass-slider"></span>
+                    </label>
+                </div>
+                <div className="config-item">
+                    <div className="config-info">
+                        <span className="config-name">{t('rules.bypassLan')}</span>
+                        <span className="config-desc">绕过局域网地址 (Private IPs)</span>
+                    </div>
+                    <label className="glass-switch">
+                        <input 
+                            type="checkbox" 
+                            checked={routingSettings.bypass_lan} 
+                            onChange={(e) => saveRoutingSettings({ ...routingSettings, bypass_lan: e.target.checked })} 
+                        />
+                        <span className="glass-slider"></span>
+                    </label>
+                </div>
+                <div className="config-item">
+                    <div className="config-info">
+                        <span className="config-name">{t('rules.chinaDns')}</span>
+                        <span className="config-desc">国内域名直接解析 (Avoid DNS Leaks)</span>
+                    </div>
+                    <label className="glass-switch">
+                        <input 
+                            type="checkbox" 
+                            checked={routingSettings.china_dns} 
+                            onChange={(e) => saveRoutingSettings({ ...routingSettings, china_dns: e.target.checked })} 
+                        />
+                        <span className="glass-slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <div style={{ height: '20px' }}></div>
 
             {/* Rule Subscriptions Section */}
             <div className="section-title">{t('rules.ruleSubscriptions')}</div>
@@ -135,7 +193,13 @@ export default function Rules() {
                             >
                                 <Eye size={16} />
                             </button>
-                            <button className="danger small" onClick={() => handleDeleteSub(sub.id)}>{t('rules.delete')}</button>
+                            <button
+                                className="icon-btn danger"
+                                onClick={() => handleDeleteSub(sub.id)}
+                                title={t('rules.delete')}
+                            >
+                                <Trash2 size={16} />
+                            </button>
                         </div>
                     </div>
                 ))}
@@ -156,7 +220,13 @@ export default function Rules() {
                         <span className="rule-match">{rule.match || 'All requests'}</span>
                         <span className={`rule-policy ${rule.policy.toLowerCase()}`}>{rule.policy.toUpperCase()}</span>
                         <div className="rule-actions">
-                            <button className="danger" onClick={() => handleDeleteRule(rule.id)}>{t('rules.delete')}</button>
+                            <button
+                                className="icon-btn danger"
+                                onClick={() => handleDeleteRule(rule.id)}
+                                title={t('rules.delete')}
+                            >
+                                <Trash2 size={16} />
+                            </button>
                         </div>
                     </div>
                 ))}

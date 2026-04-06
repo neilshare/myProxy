@@ -50,6 +50,7 @@ impl std::fmt::Display for ProxyLifecycle {
 pub struct AppState {
     pub saved_sysproxy_state: Mutex<Option<ProxyState>>,
     pub lifecycle: Mutex<ProxyLifecycle>,
+    pub language: Mutex<String>,
 }
 
 impl AppState {
@@ -57,6 +58,7 @@ impl AppState {
         Self {
             saved_sysproxy_state: Mutex::new(None),
             lifecycle: Mutex::new(ProxyLifecycle::Idle),
+            language: Mutex::new("en-US".to_string()),
         }
     }
 }

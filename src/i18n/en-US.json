@@ -22,6 +22,8 @@
         "statusConnecting": "Connecting...",
         "clickToToggle": "Click to toggle connection",
         "connectNow": "Connect Now",
+        "activeNode": "Active Node",
+        "selectNode": "Select Proxy Node",
         "currentNode": "Current Node",
         "noNode": "None / Direct",
         "healthy": "Proxy Healthy",
@@ -69,9 +71,13 @@
         "customRules": "Custom Rules",
         "addRuleSub": "Add Rule Sub",
         "noSubs": "No rule subscriptions",
-        "previewTitle": "Rule Content Preview",
+        "previewTitle": "Rule Set Content",
         "close": "Close",
-        "matchValue": "Match Value"
+        "matchValue": "Match Value",
+        "quickConfig": "Quick Configuration",
+        "bypassCn": "Bypass China",
+        "bypassLan": "Bypass LAN",
+        "chinaDns": "China DNS"
     },
     "logs": {
         "title": "Logs",
@@ -98,7 +104,11 @@
         "exportFailed": "Export failed",
         "exportLogsFailed": "Failed to export logs",
         "autoScrollOn": "ON",
-        "autoScrollOff": "OFF"
+        "autoScrollOff": "OFF",
+        "pause": "Pause",
+        "resume": "Resume",
+        "running": "Running",
+        "paused": "Paused"
     },
     "proxies": {
         "title": "Proxy Nodes",
@@ -106,9 +116,10 @@
         "pingAll": "Ping All",
         "noNodes": "No proxy nodes yet",
         "pasteHint": "Ctrl+V to paste VMess / VLess / SS / Trojan URIs",
-        "importSuccess": "✅ Node imported successfully!",
-        "importFailure": "❌ Failed to import node",
-        "addSubSuccess": "✅ Subscription added successfully!",
+        "importSuccess": "Node imported successfully",
+        "importFailure": "Node import failed",
+        "nodeAlreadyExists": "Node already exists",
+        "addSubSuccess": "Subscription added successfully",
         "addSubFailure": "❌ Failed to add subscription",
         "confirm": "Confirm",
         "cancel": "Cancel",

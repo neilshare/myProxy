@@ -23,6 +23,7 @@
         "clickToToggle": "点击切换连接状态",
         "connectNow": "立即连接",
         "currentNode": "当前节点",
+        "selectNode": "选择代理节点",
         "noNode": "未选择或直连",
         "healthy": "代理服务正常",
         "unhealthy": "代理服务异常",
@@ -71,7 +72,11 @@
         "noSubs": "没有规则订阅",
         "previewTitle": "规则内容预览",
         "close": "关闭",
-        "matchValue": "匹配值"
+        "matchValue": "匹配值",
+        "quickConfig": "快速配置",
+        "bypassCn": "绕过中国大陆",
+        "bypassLan": "绕过局域网",
+        "chinaDns": "国内 DNS 优化"
     },
     "logs": {
         "title": "日志",
@@ -98,7 +103,11 @@
         "exportFailed": "导出失败",
         "exportLogsFailed": "导出日志失败",
         "autoScrollOn": "开启",
-        "autoScrollOff": "关闭"
+        "autoScrollOff": "关闭",
+        "pause": "停止更新",
+        "resume": "开始更新",
+        "running": "运行中",
+        "paused": "已停止"
     },
     "proxies": {
         "title": "代理节点",
@@ -108,6 +117,7 @@
         "pasteHint": "按 Ctrl+V 可粘贴 VMess / VLess / SS / Trojan 链接导入节点",
         "importSuccess": "✅ 节点导入成功！",
         "importFailure": "❌ 节点导入失败",
+        "nodeAlreadyExists": "节点已存在",
         "addSubSuccess": "✅ 订阅添加成功！",
         "addSubFailure": "❌ 订阅添加失败",
         "confirm": "确定",

@@ -18,17 +18,21 @@ export function StatusBar() {
     return (
         <footer className="status-bar">
             <div className="status-left">
-                <span className={`status-indicator ${isConnected ? 'success' : ''}`}></span>
-                <span>{isConnected ? `已连接 · ${mode.toUpperCase()} 模式` : '已断开'}</span>
+                <div className="status-info">
+                    <span className={`status-indicator ${isConnected ? 'success' : 'off'}`} />
+                    <span className={`status-text ${isConnected ? 'active' : ''}`}>
+                        {isConnected ? `CONNECTED · ${mode.toUpperCase()} MODE` : 'DISCONNECTED'}
+                    </span>
+                </div>
             </div>
             <div className="status-right">
                 <div className="speed-info">
-                    <ArrowUp size={14} className="text-muted" />
-                    <span>{formatBytes(realtime.up)}/s</span>
+                    <ArrowUp size={12} className="speed-icon up" />
+                    <span>{formatBytes(realtime.up)}/S</span>
                 </div>
                 <div className="speed-info">
-                    <ArrowDown size={14} className="text-muted" />
-                    <span>{formatBytes(realtime.down)}/s</span>
+                    <ArrowDown size={12} className="speed-icon down" />
+                    <span>{formatBytes(realtime.down)}/S</span>
                 </div>
             </div>
         </footer>

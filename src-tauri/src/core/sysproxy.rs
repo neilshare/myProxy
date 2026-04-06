@@ -44,14 +44,17 @@ fn broadcast_settings_change() {
 
         // 2. Broadcast WM_SETTINGCHANGE message to all windows
         // This is necessary for applications like Chrome or Edge to pick up changes immediately
-        let param = "Internet Settings\0".encode_utf16().collect::<Vec<u16>>();
+        let param_str = "Internet Settings";
+        let mut param: Vec<u16> = param_str.encode_utf16().collect();
+        param.push(0); // Explicit null termination
+        
         SendMessageTimeoutW(
             HWND_BROADCAST,
             WM_SETTINGCHANGE,
             0,
             param.as_ptr() as isize,
             SMTO_ABORTIFHUNG,
-            1000,
+            2000, // Increase timeout to 2 seconds
             std::ptr::null_mut(),
         );
     }
@@ -158,13 +161,15 @@ pub fn verify_system_proxy(expected_server: &str, expected_enabled: bool) -> Res
         let is_enabled = enabled == 1;
         
         // Match logic that handles both "ip:port" and "http=ip:port;https=ip:port"
-        let server_match = match server {
-            Some(s) => {
-                s == expected_server || 
-                expected_server.contains(&s) ||
-                (expected_server.contains('=') && s.to_lowercase() == expected_server.to_lowercase())
+        let server_match = match (server, expected_server) {
+            (Some(s), expected) if !expected.is_empty() => {
+                let s_lower = s.to_lowercase();
+                let exp_lower = expected.to_lowercase();
+                s_lower == exp_lower || exp_lower.contains(&s_lower) || s_lower.contains(&exp_lower)
             },
-            None => expected_server.is_empty(),
+            (None, expected) => expected.is_empty(),
+            (Some(s), expected) if expected.is_empty() => s.trim().is_empty(),
+            _ => false,
         };
 
         let registry_match = is_enabled == expected_enabled && server_match;

@@ -1,16 +1,22 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useProxyStore } from '../../store/proxyStore';
 import { useNodeStore } from '../../store/nodeStore';
 import { useTrafficStore } from '../../store/trafficStore';
 import './Dashboard.css';
-import { Activity, Zap, ShieldCheck, Heart } from 'lucide-react';
+import { Activity, Zap, ShieldCheck, Heart, X, ChevronRight } from 'lucide-react';
 
 export default function Dashboard() {
     const { t } = useTranslation();
-    const { mode, setMode, isConnected, isConnecting, activeNodeId, toggleConnect, lastError, clearError, isHealthy, lastHealthCheck } = useProxyStore();
-    const { nodes } = useNodeStore();
+    const { 
+        mode, setMode, isConnected, isConnecting, activeNodeId, selectNode,
+        toggleConnect, lastError, clearError, isHealthy, lastHealthCheck 
+    } = useProxyStore();
+    const { nodes, testLatency } = useNodeStore();
     const activeNode = nodes.find(n => n.id === activeNodeId);
     const { realtime, total } = useTrafficStore();
+    
+    const [isPanelOpen, setIsPanelOpen] = useState(false);
 
     function formatBytes(bytes: number) {
         if (bytes === 0) return '0 B';
@@ -19,6 +25,11 @@ export default function Dashboard() {
         const i = Math.floor(Math.log(bytes) / Math.log(k));
         return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
     }
+
+    const handleSelectNode = (id: string) => {
+        selectNode(id);
+        setIsPanelOpen(false);
+    };
 
     return (
         <div className="dashboard-container animate-fade-in">
@@ -79,9 +90,12 @@ export default function Dashboard() {
                         </button>
                     )}
 
-                    <div className="node-info">
-                        <span className="label">{t('dashboard.currentNode')}: </span>
-                        <span className="value">{activeNode?.name || t('dashboard.noNode')}</span>
+                    <div className="node-info node-info-clickable" onClick={() => setIsPanelOpen(true)}>
+                        <div className="node-info-text">
+                            <span className="label">{t('dashboard.currentNode')}: </span>
+                            <span className="value">{activeNode?.name || t('dashboard.noNode')}</span>
+                        </div>
+                        <ChevronRight size={16} className="text-muted" />
                     </div>
                     
                     {isConnected && (
@@ -131,6 +145,59 @@ export default function Dashboard() {
                     </div>
                 </div>
             </div>
+
+            {/* Node Selection Side Panel */}
+            {isPanelOpen && (
+                <>
+                    <div className="panel-backdrop" onClick={() => setIsPanelOpen(false)} />
+                    <div className="node-side-panel">
+                        <div className="panel-header">
+                            <h3>{t('dashboard.selectNode')}</h3>
+                            <button className="panel-close-btn" onClick={() => setIsPanelOpen(false)}>
+                                <X size={20} />
+                            </button>
+                        </div>
+                        <div className="panel-content">
+                            <div className="dashboard-node-list">
+                                {nodes.map(node => (
+                                    <div 
+                                        key={node.id} 
+                                        className={`dashboard-node-item ${activeNodeId === node.id ? 'active' : ''}`}
+                                        onClick={() => handleSelectNode(node.id)}
+                                    >
+                                        <div className="node-item-info">
+                                            <span className="node-item-name">{node.name}</span>
+                                            <span className="node-item-meta">{node.type} | {node.config?.server || 'unknown'}</span>
+                                        </div>
+                                        <div className="node-item-actions" onClick={e => e.stopPropagation()}>
+                                            <span 
+                                                className="node-item-delay" 
+                                                style={{ color: getDelayColor(node.delay) }}
+                                                onClick={() => testLatency(node.id)}
+                                                title={t('proxies.ping')}
+                                            >
+                                                {node.delay !== undefined ? `${node.delay} ms` : <Zap size={14} />}
+                                            </span>
+                                        </div>
+                                    </div>
+                                ))}
+                                {nodes.length === 0 && (
+                                    <div className="empty-state">
+                                        {t('proxies.noNodes')}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </>
+            )}
         </div>
     );
+}
+
+function getDelayColor(delay?: number) {
+    if (delay === undefined || delay === -1) return 'var(--text-muted)';
+    if (delay < 100) return 'var(--color-success)';
+    if (delay < 200) return 'var(--color-warning)';
+    return 'var(--color-danger)';
 }

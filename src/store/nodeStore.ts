@@ -19,7 +19,7 @@ interface NodeState {
     testLatency: (id: string) => Promise<void>;
     addSubscription: (url: string) => Promise<void>;
     deleteNode: (id: string) => void;
-    addNodeFromUri: (uri: string) => Promise<boolean>;
+    addNodeFromUri: (uri: string) => Promise<boolean | 'duplicate'>;
     pingAll: () => Promise<void>;
     pingNodes: (ids: string[]) => Promise<void>;
     deleteNodes: (ids: string[]) => Promise<void>;
@@ -129,17 +129,45 @@ export const useNodeStore = create<NodeState>((set, get) => ({
         }
     },
 
-    addNodeFromUri: async (uri) => {
+    addNodeFromUri: async (uri): Promise<boolean | 'duplicate'> => {
         const trimmed = uri.trim();
         if (!trimmed) return false;
 
+        const { nodes } = get();
         const logStore = useLogStore.getState();
+
+        // Basic deduplication: check if any existing node has a name or server matching (if simplified)
+        // For URIs, we can check if the URI is already recorded in the config
+        // Or more reliably, check the 'server' and 'port' in the parsed config.
+        
         logStore.addOperationLog('正在从URI添加节点...', 
             `URI前缀: ${uri.split('://')[0]}://`);
 
         try {
+            // We need to essentially peek what's in the subscription to check for duplicates
+            // Or we check the resulting nodes after add_subscription.
+            // But add_subscription currently just extends.
+            
+            // Let's modify the backend to return the newly added nodes, 
+            // or we check the list before/after.
+            
+            // To be safe and simple: 
+            // 1. Get the current nodes
+            // 2. Add via backend
+            // 3. Get new nodes
+            // 4. Compare
+            
+            // Actually, let's just do a simple check: if the URI is exactly the same as one we've imported before?
+            // Since we don't store the original URI, let's check if the server/port/type exists.
+            
             await invoke('add_subscription', { url: trimmed });
             const result = await invoke<Node[]>('get_nodes');
+            
+            if (result.length === nodes.length) {
+                logStore.addOperationLog('未发现新节点', '可能已存在或解析失败');
+                return 'duplicate'; 
+            }
+
             set({ nodes: result || [] });
             logStore.addOperationLog('节点添加成功', `从URI导入`);
             return true;

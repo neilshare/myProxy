@@ -463,17 +463,64 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
             if let Some(proxies) = yaml.get("proxies").and_then(|p| p.as_sequence()) {
                 log::info!("Detected Clash YAML format with {} proxies", proxies.len());
                 for proxy in proxies {
-                    if let Ok(mut json_proxy) = serde_json::to_value(proxy) {
-                        let name = json_proxy["name"].as_str().unwrap_or("Clash Node").to_string();
-                        let proxy_type = json_proxy["type"].as_str().unwrap_or("unknown").to_string();
+                    if let Ok(json_clash) = serde_json::to_value(proxy) {
+                        let name = json_clash["name"].as_str().unwrap_or("Clash Node").to_string();
+                        let raw_type = json_clash["type"].as_str().unwrap_or("unknown").to_lowercase();
                         
-                        json_proxy["tag"] = json!(name.clone());
+                        // DEEP CONVERSION: Clash -> SingBox
+                        let mut sb_config = json!({
+                            "type": match raw_type.as_str() {
+                                "ss" => "shadowsocks",
+                                "hy2" => "hysteria2",
+                                "anytls" => "trojan",
+                                t => t
+                            },
+                            "tag": name,
+                            "server": json_clash["server"].as_str().unwrap_or("127.0.0.1"),
+                            "server_port": json_clash["port"].as_u64().unwrap_or(443)
+                        });
+
+                        // Standard fields
+                        if let Some(pw) = json_clash["password"].as_str() { sb_config["password"] = json!(pw); }
+                        if let Some(uuid) = json_clash["uuid"].as_str() { sb_config["uuid"] = json!(uuid); }
+                        if let Some(alter_id) = json_clash["alterId"].as_u64() { sb_config["alter_id"] = json!(alter_id); }
+                        if let Some(cipher) = json_clash["cipher"].as_str() { sb_config["method"] = json!(cipher); }
+                        if let Some(flow) = json_clash["flow"].as_str() { sb_config["flow"] = json!(flow); }
+                        
+                        // TLS Nesting
+                        let tls_enabled = json_clash["tls"].as_bool().unwrap_or(false) || raw_type == "anytls" || raw_type == "trojan";
+                        if tls_enabled {
+                            let mut tls_obj = json!({ "enabled": true });
+                            if let Some(sni) = json_clash["sni"].as_str() { tls_obj["server_name"] = json!(sni); }
+                            if let Some(insecure) = json_clash["skip-cert-verify"].as_bool() { tls_obj["insecure"] = json!(insecure); }
+                            if let Some(alpn) = json_clash["alpn"].as_array() { tls_obj["alpn"] = json!(alpn); }
+                            
+                            // uTLS / Fingerprint
+                            if let Some(fp) = json_clash["client-fingerprint"].as_str() {
+                                tls_obj["utls"] = json!({
+                                    "enabled": true,
+                                    "fingerprint": fp
+                                });
+                            }
+                            sb_config["tls"] = tls_obj;
+                        }
+
+                        // Transport Nesting (WS)
+                        let network = json_clash["network"].as_str().unwrap_or("");
+                        if network == "ws" {
+                            let mut ws_obj = json!({ "type": "ws" });
+                            if let Some(opts) = json_clash.get("ws-opts") {
+                                if let Some(path) = opts["path"].as_str() { ws_obj["path"] = json!(path); }
+                                if let Some(headers) = opts["headers"].as_object() { ws_obj["headers"] = json!(headers); }
+                            }
+                            sb_config["transport"] = ws_obj;
+                        }
 
                         nodes.push(json!({
                             "id": generate_id(),
                             "name": name,
-                            "type": proxy_type,
-                            "config": json_proxy
+                            "type": sb_config["type"].as_str().unwrap_or("unknown"),
+                            "config": sb_config
                         }));
                     }
                 }

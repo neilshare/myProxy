@@ -30,7 +30,7 @@ export interface LogEntry {
 interface LogState {
     logs: LogEntry[];
     maxEntries: number;
-    addLog: (entry: LogEntry) => void;
+    addLog: (entry: LogEntry | LogEntry[]) => void;
     addOperationLog: (operation: string, details?: string) => void;
     addErrorLog: (error: string, details?: string) => void;
     clearLogs: () => void;
@@ -42,14 +42,18 @@ export const useLogStore = create<LogState>((set, get) => ({
     logs: [],
     maxEntries: 1000,
 
-    addLog: (entry) => set((state) => {
+    addLog: (entryOrArray) => set((state) => {
         const maxEntries = state.maxEntries || 1000;
-        return { logs: [entry, ...state.logs].slice(0, maxEntries) };
+        const newEntries = Array.isArray(entryOrArray) ? entryOrArray : [entryOrArray];
+        
+        // C-1: Batch prepend + slice to respect maxEntries
+        const mergedLogs = [...newEntries, ...state.logs];
+        return { logs: mergedLogs.slice(0, maxEntries) };
     }),
 
     addOperationLog: (operation, details) => {
         const entry: LogEntry = {
-            id: `${Date.now()}-${Math.random()}`,
+            id: `op-${Date.now()}-${Math.random()}`,
             time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
             level: LogLevel.INFO,
             source: LogSource.FRONTEND,

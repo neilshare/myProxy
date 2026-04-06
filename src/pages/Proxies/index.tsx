@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNodeStore } from '../../store/nodeStore';
 import { useProxyStore } from '../../store/proxyStore';
 import { useSettingsStore } from '../../store/settingsStore';
@@ -22,7 +22,6 @@ export default function Proxies() {
     const [isConfirmBulkDeleteOpen, setIsConfirmBulkDeleteOpen] = useState(false);
     const [subUrl, setSubUrl] = useState('');
     const [pasteToast, setPasteToast] = useState('');
-    const [isImporting, setIsImporting] = useState(false);
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [isBulkOperating, setIsBulkOperating] = useState(false);
 
@@ -30,35 +29,46 @@ export default function Proxies() {
         fetchNodes();
     }, [fetchNodes]);
 
+    const isImportingRef = useRef(false);
+
     // Ctrl+V paste handler for URI import
     const handlePaste = useCallback(async (e: KeyboardEvent) => {
         if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
+            // 1. Immediately prevent default to stop native paste or double trigger
+            e.preventDefault();
+            e.stopImmediatePropagation();
+
+            // 2. Synchronous guard using ref
+            if (isImportingRef.current) return;
+
             // Only intercept if no input is focused
             const active = document.activeElement;
             if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
 
-            if (isImporting) return;
-
             try {
+                isImportingRef.current = true;
+                
                 const text = await navigator.clipboard.readText();
                 if (text && (text.startsWith('vmess://') || text.startsWith('vless://') ||
                     text.startsWith('ss://') || text.startsWith('trojan://'))) {
                     
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    
-                    setIsImporting(true);
-                    const ok = await addNodeFromUri(text);
-                    setPasteToast(ok ? t('proxies.importSuccess') : t('proxies.importFailure'));
+                    const result = await addNodeFromUri(text);
+                    if (result === 'duplicate') {
+                        setPasteToast(t('proxies.nodeAlreadyExists'));
+                    } else if (result) {
+                        setPasteToast(t('proxies.importSuccess'));
+                    } else {
+                        setPasteToast(t('proxies.importFailure'));
+                    }
                     setTimeout(() => setPasteToast(''), 2500);
                 }
             } catch (err) {
                 console.error('Clipboard import failed', err);
             } finally {
-                setIsImporting(false);
+                isImportingRef.current = false;
             }
         }
-    }, [addNodeFromUri, isImporting, t]);
+    }, [addNodeFromUri, t]);
 
     useEffect(() => {
         window.addEventListener('keydown', handlePaste, true); // use capture phase

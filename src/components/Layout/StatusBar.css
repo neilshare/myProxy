@@ -1,51 +1,71 @@
 .status-bar {
-    height: 28px;
-    background-color: var(--bg-card);
+    height: 32px;
+    background: var(--bg-glass);
+    backdrop-filter: var(--glass-blur);
     border-top: 1px solid var(--border-color);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 16px;
-    font-size: 12px;
-    color: var(--text-muted);
-    z-index: 10;
+    padding: 0 20px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-dim);
+    z-index: 100;
+    box-shadow: 0 -4px 15px rgba(0, 0, 0, 0.3);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
 }
 
 .status-left,
 .status-right {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 24px;
+}
+
+.status-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    transition: var(--transition-fast);
 }
 
 .status-indicator {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
+    background-color: var(--text-muted);
 }
 
 .status-indicator.success {
-    background-color: var(--color-success);
+    background-color: var(--color-primary);
+    box-shadow: 0 0 10px var(--color-primary-glow);
 }
 
-.status-indicator.warning {
-    background-color: var(--color-warning);
+.status-text {
+    font-family: var(--font-mono);
 }
 
-.status-indicator.danger {
-    background-color: var(--color-danger);
-}
-
-.status-indicator.off {
-    background-color: var(--text-muted);
+.status-text.active {
+    color: var(--color-primary);
 }
 
 .speed-info {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
+    font-family: var(--font-mono);
+    color: var(--text-main);
 }
 
-.text-muted {
-    color: var(--text-muted);
+.speed-icon {
+    opacity: 0.6;
+}
+
+.speed-icon.up {
+    color: var(--color-primary);
+}
+
+.speed-icon.down {
+    color: #4ade80; /* Emerald for download */
 }

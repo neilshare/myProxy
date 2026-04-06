@@ -56,6 +56,7 @@ export const useSettingsStore = create<SettingsState>()(
                 setLanguage: (language) => {
                     i18n.changeLanguage(language);
                     set({ language });
+                    invoke('update_tray_language', { lang: language }).catch(console.error);
                 },
                 setDnsRemote: (dnsRemote) => set({ dnsRemote }),
                 setDnsLocal: (dnsLocal) => set({ dnsLocal }),
@@ -77,6 +78,7 @@ export const useSettingsStore = create<SettingsState>()(
             onRehydrateStorage: () => (state) => {
                 if (state?.language) {
                     i18n.changeLanguage(state.language);
+                    invoke('update_tray_language', { lang: state.language }).catch(console.error);
                 }
             },
         }

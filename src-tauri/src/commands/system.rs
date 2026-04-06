@@ -107,3 +107,21 @@ pub async fn get_connections() -> Result<Value, String> {
         },
     }
 }
+#[command]
+pub async fn update_tray_language(app: AppHandle, lang: String) -> Result<(), String> {
+    use tauri::Manager;
+    let state = app.state::<crate::core::state::AppState>();
+    
+    // Update local state
+    let mut lang_guard = state.language.lock().await;
+    *lang_guard = lang.clone();
+    
+    // Update tray menu
+    let lifecycle = state.lifecycle.lock().await;
+    let mode = lifecycle.mode().unwrap_or("off");
+    let connected = lifecycle.is_running();
+    
+    crate::tray::update_tray_menu(&app, mode, connected, &lang);
+    
+    Ok(())
+}
