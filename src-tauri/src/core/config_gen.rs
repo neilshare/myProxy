@@ -26,15 +26,13 @@ pub fn generate_config(
             "type": "http",
             "tag": "http-in",
             "listen": "127.0.0.1",
-            "listen_port": http_port,
-            "sniff": true
+            "listen_port": http_port
         }),
         json!({
             "type": "socks",
             "tag": "socks-in",
             "listen": "127.0.0.1",
-            "listen_port": socks_port,
-            "sniff": true
+            "listen_port": socks_port
         }),
     ];
 
@@ -51,8 +49,7 @@ pub fn generate_config(
             "mtu": tun_mtu,
             "auto_route": true,
             "strict_route": true,
-            "stack": "system",
-            "sniff": true
+            "stack": "system"
         }));
     }
 
@@ -67,11 +64,20 @@ pub fn generate_config(
     if let Some(node) = selected_node {
         if let Some(node_json) = node.as_object() {
             for (k, v) in node_json {
-                if k != "id" && k != "name" && k != "sub_tag" {
+                if k == "config" {
+                    if let Some(config_obj) = v.as_object() {
+                        for (ck, cv) in config_obj {
+                            proxy_outbound[ck] = cv.clone();
+                        }
+                    }
+                } else if k != "id" && k != "name" && k != "sub_tag" && k != "tag" {
                     proxy_outbound[k] = v.clone();
                 }
             }
         }
+        // Force the tag to be "proxy" to match our routing rules
+        proxy_outbound["tag"] = json!("proxy");
+
         if let Some(server) = node["server"].as_str() {
             proxy_servers.push(server.to_string());
         }
@@ -82,22 +88,42 @@ pub fn generate_config(
     outbounds.push(proxy_outbound);
     outbounds.push(json!({ "type": "direct", "tag": "direct" }));
     outbounds.push(json!({ "type": "block", "tag": "block" }));
-    outbounds.push(json!({ "type": "dns", "tag": "dns-out" }));
 
     // 3. DNS Logic
     let mut dns_servers = vec![
-        json!({ "tag": "cn-dns", "address": "223.5.5.5", "detour": "direct" }),
-        json!({ "tag": "global-dns", "address": "8.8.8.8" }),
+        json!({ "type": "udp", "tag": "cn-dns", "server": "223.5.5.5" }),
+        json!({ "type": "udp", "tag": "global-dns", "server": "8.8.8.8" }),
     ];
 
     if let Some(user_dns) = dns_config.as_array() {
         for s in user_dns {
-            dns_servers.push(s.clone());
+            let mut s_updated = s.clone();
+            // Ensure type is present for compatibility with sing-box 1.12+
+            if s_updated.get("type").is_none() {
+                s_updated["type"] = json!("udp");
+            }
+            // Rename address to server for 1.12+
+            if let Some(addr) = s_updated.get("address") {
+                s_updated["server"] = addr.clone();
+                if let Some(obj) = s_updated.as_object_mut() {
+                    obj.remove("address");
+                }
+            }
+            dns_servers.push(s_updated);
         }
     }
 
     let mut dns_rules = vec![
-        json!({ "outbound": "any", "server": "cn-dns" }),
+        // Bootstrap: Ensure we can resolve rule providers without Geo databases
+        json!({ 
+            "domain": [
+                "github.com", 
+                "githubusercontent.com", 
+                "raw.githubusercontent.com",
+                "github-releases.githubusercontent.com"
+            ], 
+            "server": "cn-dns" 
+        }),
         json!({ "clash_mode": "Direct", "server": "cn-dns" }),
         json!({ "clash_mode": "Global", "server": "global-dns" })
     ];
@@ -142,8 +168,23 @@ pub fn generate_config(
         routing_rules.push(json!({ "ip_cidr": ["223.5.5.5", "223.6.6.6", "119.29.29.29", "180.76.76.76"], "outbound": "direct" }));
     }
 
-    // Rule Subscriptions
+    // Rule Subscriptions & Geo Data
     let cache_dir = app_data_path.join("rule_cache");
+    let geosite_path = cache_dir.join("geosite-cn.srs");
+    let geoip_path = cache_dir.join("geoip-cn.srs");
+    
+    let geosite_exists = geosite_path.exists();
+    let geoip_exists = geoip_path.exists();
+
+    // 1. Static Bootstrap Bypass (If SRS files are missing)
+    if !geosite_exists || !geoip_exists {
+        routing_rules.push(json!({ 
+            "domain_suffix": [".cn", ".baidu.com", ".aliyun.com", ".alipay.com", ".qq.com", ".jd.com"], 
+            "outbound": "direct" 
+        }));
+    }
+
+    // 2. Rule Subscriptions
     for sub in rule_subs {
         let tag = sub["tag"].as_str().unwrap_or("remote-rules");
         if !sub["enabled"].as_bool().unwrap_or(true) { continue; }
@@ -173,8 +214,9 @@ pub fn generate_config(
                 "type": "remote",
                 "tag": "geosite-cn",
                 "format": "binary",
-                "url": "https://github.com/SagerNet/sing-geosite/raw/main/rule-set/geosite-cn.srs",
-                "download_detour": "proxy"
+                "url": "https://cdn.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs",
+                "download_detour": "direct",
+                "update_interval": "7d"
             }));
             available_rule_set_tags.push("geosite-cn".to_string());
         }
@@ -183,8 +225,9 @@ pub fn generate_config(
                 "type": "remote",
                 "tag": "geoip-cn",
                 "format": "binary",
-                "url": "https://github.com/SagerNet/sing-geoip/raw/main/rule-set/geoip-cn.srs",
-                "download_detour": "proxy"
+                "url": "https://cdn.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs",
+                "download_detour": "direct",
+                "update_interval": "7d"
             }));
             available_rule_set_tags.push("geoip-cn".to_string());
         }
@@ -241,19 +284,26 @@ pub fn generate_config(
             "servers": dns_servers,
             "rules": dns_rules,
             "final": "global-dns",
-            "strategy": "prefer_ipv4",
-            "default_domain_resolver": "cn-dns"
+            "strategy": "prefer_ipv4"
         },
         "inbounds": inbounds,
         "outbounds": outbounds,
         "route": {
             "rule_set": rule_sets,
             "rules": routing_rules,
-            "auto_detect_interface": true
+            "final": "proxy",
+            "auto_detect_interface": true,
+            "default_domain_resolver": "cn-dns"
         },
         "experimental": {
+            "cache_file": {
+                "enabled": true,
+                "path": app_data_path.join("cache.db").to_string_lossy()
+            },
             "clash_api": {
-                "external_controller": "127.0.0.1:9090"
+                "external_controller": "127.0.0.1:9090",
+                "access_control_allow_origin": ["*"],
+                "access_control_allow_private_network": true
             }
         }
     });

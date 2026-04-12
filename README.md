@@ -1,138 +1,81 @@
 # 🛡️ myProxy
 
-[中文](#-中文) | [English](#-english)
+一款基于 **Tauri v2** 和 **sing-box** 核心的高端跨平台本地网络代理客户端应用。专为极速性能、视觉优雅和稳定透明的路由流转而设计与开发。
 
 ---
 
-## 🇨🇳 中文
+## 📖 核心使用指南大全
 
-一款基于 **Tauri v2** 和 **sing-box** 核心的高端跨平台本地网络代理客户端。专为极致性能、视觉优雅和稳定透明的路由流转而设计。
+欢迎使用 myProxy，通过这篇指南，您可以在短短几分钟内快速掌握它的配置和使用。
 
-### ✨ 核心特性
+### 1. 下载与安装
 
-- **🚀 性能优先**：采用 Rust 与现代终端代理内核（sing-box）构建，确保极低资源占用与万兆级吞吐量。
-- **🎨 Amber-OLED 现代界面**：提供高对比度、深浅色自适应主题，配合毛玻璃动效与平滑动画。
-- **🛡️ 强大的代理底层**：支持 `VMess`, `VLESS`, `Shadowsocks`, `Trojan` 协议解析，并对 Base64 不规范的订阅提供容错处理。
-- **🌍 智能路由与全局模式**：
-  - 支持完整的域名、IP 规则分流配置（支持中国大陆 IP/Domain 自动直连与广告拦截）。
-  - **一键全局代理**：动态无缝接管外部网络出口。
-- **📡 多模式接管**：
-  - **TUN 虚拟网卡模式**：网络层级接管，支持自动 UAC 权限提升。
-  - **系统代理模式**：调用 Windows 原生网络选项接口，实现真正意义上的全系统浏览器即时代理（无延迟重载）。
-- **📊 监控与诊断**：
-  - 内置真实 TCP/ICMP 测速。
-  - 沉浸式图表监控下行与上行流量速率。
-  - 本地日志持久化，双端保留运行异常用于快速审阅（存储于 `~/.myproxy/logs/`）。
-- **📦 零感部署**：
-  - 自动静默拉取必要的 `geoip.db` / `geosite.db`。
-  - 轻松加入开机自启（带 Windows 注册表挂载）。
-  - 数据与核心独立便携化，适应多维分发需求。
+*   **下载途径**：访问 Release 页面，获取专属于您的平台（目前主要支持 Windows）且以 `.exe` 结尾或者具有自解压性质的安装包。
+*   **一键安装**：直接双击运行程序执行默认安装即可。程序所有核心文件与 UI 已高度整合，无需额外装载其它任何运行环境。
 
-### 🛠️ 技术栈
+### 2. 初始化与配置节点
 
-- **核心引擎**：[sing-box](https://github.com/SagerNet/sing-box)
-- **前端框架**：[React 19](https://react.dev/) + [Vite](https://vitejs.dev/) + [TypeScript](https://www.typescriptlang.org/)
-- **桌面框架**：[Tauri v2](https://tauri.app/) (Rust)
-- **状态管理**：Zustand
-- **图标与可视化**：Lucide React + Recharts
+1.  **打开界面之后**：您将看到我们的 Amber-OLED 现代仪表盘主界面。
+2.  **导入订阅与节点**：
+    *   切换到软件左侧/或顶部的 **“代理/节点管理 (Proxies)”** 菜单。
+    *   您可以通过单击“添加”亦或者是键盘原生粘贴 (`Ctrl + V`) 操作来置入您的节点链接（支持 VMess, VLESS, Shadowsocks, Trojan，或将服务商的订阅链接导入）。
+3.  **智能测速**：在节点列表右侧或点击对应按钮，进行 TCP / ICMP 延迟检测，myProxy 会自动为您测算出当前连接可用性最佳的通道。
+4.  **选择并激活**：选定您所需的节点，将其并激活为当前的连接基站。
 
-### 🚀 快速上手
+### 3. 选择网络接管模式
 
-#### 前置要求
-- [Rust](https://www.rust-lang.org/tools/install) (1.70+)
-- [Node.js](https://nodejs.org/) (v20+)
-- [pnpm](https://pnpm.io/) (推荐) 或 npm
+若要让您的应用/浏览器实际走代理，需要明确选用系统提供的一项“接管模式”。
 
-#### 开发调试
-1. 克隆仓库:
-   ```bash
-   git clone https://github.com/CST/myProxy.git
-   cd myProxy
-   ```
-2. 安装依赖:
-   ```bash
-   npm install
-   ```
-3. 启动开发模式 (热重载集成环境):
-   ```bash
-   npm run tauri dev
-   ```
+*   **System Proxy (系统代理模式)**：
+    *   最常用的形式，**强烈推荐初学者使用**。
+    *   它将动态修改 Windows 系统自带注册表接口。这能拦截包括 Chrome、Edge 会读取本地代理配置的网络请求。无延迟及资源占用低。
+*   **TUN (虚拟网卡设备全局模式)**：
+    *   为高级游戏、UWP 应用程序，以及不支持自读取系统代理的命令行工具等设计的深层模式。该模式会在设备底层的网络协议层直接架空所有外发流量。
+    *   **提示**：由于此过程需生成虚拟网卡栈，系统会要求一次 **UAC 管理员验证**。请放心“允许”修改以生效。
 
-#### 生产构建
-生成优化并包含 Sing-Box 内核绑定的独立安装包：
-```bash
-npm run tauri build
-```
+### 4. 路由分流与全代理设定
 
-### 🔐 安全与隐私规范
-- **配置隔离**：不会上传和分析任何隐私证书与密码。
-- **日志自我限制**：日志流转默认设置限制文件大小及日志轮换，防范存储暴涨。
-- **自动剥离危险接口**：引擎监听端口防渗透。
+*   **按照规则智能分流 (Rule-based Routing - 默认)**：将帮助分析目标请求。若目标为中国大陆 IP 或是著名广告域名，将执行“直连”与“屏蔽”操作，不会耗费代理流量。首次运行时，它会在后台静默下载必须的 `geoip.db` 与 `geosite.db`。如果在国内建议保持网络通畅以便初次下载完毕。
+*   **强制全局代理模式 (Global Proxy)**：遇到极少数规则覆盖不到但又需要翻墙的网页时，建议打开软件内的一键 **“全局代理”** 开关。
 
 ---
 
-## 🇺🇸 English
+## 🛠️ 高级功能与排错
 
-A premium, cross-platform proxy client powered by **Tauri v2** and **sing-box**. Designed for extreme performance, visual elegance, and uncompromising networking stability.
+### 📊 性能监控与带宽限制
+您可以随时回到 **Dashboard（仪表盘）** 面板。这里有一个极具科幻感的实时网络波形图为您显示目前的总下行和上行吞吐量。一切带宽占用情况，一目了然。
 
-### ✨ Key Features
+### 💻 异常状况与日志回溯
+如果您发现“无法翻墙”、“配置解析出错”：
+1. 请查阅底部或相关设置项内的 **日志 (Logs)** 面板。
+2. 我们采取了滚动限制和大小抑制，不会撑爆您的 C 盘，所有的错误细节都会储存在本地设备 `~/.myproxy/logs/` 目录。（可以供您提问求助时快速定位病根）。
 
-- **🚀 Performance-First**: Built identically fast using Rust and sing-box backend to ensure maximum throughput with minimal CPU/RAM footprints.
-- **🎨 Amber-OLED UI**: High-contrast modern interface with fluid aesthetics, supporting native dark/light modes.
-- **🛡️ Universal Protocols**: High-robust parsing for `VMess`, `VLESS`, `Shadowsocks`, and `Trojan` shares. Handles malformed base64 sub-links safely.
-- **🌍 Smart Routing & Global Proxy**: 
-  - Advanced domestic IP/Domain bypassing out-of-the-box.
-  - **True Global Proxy switch** to instantly hot-reload routing topologies.
-- **📡 Multi-Mode Bypassing**:
-  - **TUN Interface**: Driver-level bridging with automated UI UAC elevation scenarios.
-  - **System Proxy**: WinINET hooks combined with native registry broadcasts for immediate global browser proxying (no delays).
-- **📊 Real-time Monitoring & Logging**: 
-  - Embedded real TCP latencies tracking.
-  - Granular bandwidth charts & real-time core log polling in-app (`~/.myproxy/logs/`).
-- **📦 Zero-Friction Setup**:
-  - Auto-fetches `geoip.db` / `geosite.db` gracefully on missing states.
-  - Standard Windows Registry hooks for Autostart.
-  - Clean separation into portable configuration stores.
+### ⚙️ 后台常驻与开机启动
+如果希望应用默默守护您的设备网络：进入 **设置 (Settings)** 开启 “开机自启”。
 
-### 🛠️ Tech Stack
+---
 
-- **Core Engine**: [sing-box](https://github.com/SagerNet/sing-box)
-- **Frontend Stack**: [React 19](https://react.dev/) + [Vite](https://vitejs.dev/) + TypeScript
-- **Desktop Framework**: [Tauri v2](https://tauri.app/)
-- **Data Stores**: Zustand
-- **Charting**: Recharts
+## 👨‍💻 开发者编译指南
 
-### 🚀 Getting Started
+若您是开发者并打算在此分支二次开发：
 
-#### Prerequisites
-- [Rust](https://www.rust-lang.org/tools/install) (1.70+)
-- [Node.js](https://nodejs.org/) (v20+)
-- [pnpm](https://pnpm.io/) (Recommended)
+**依赖项**：[Rust](https://www.rust-lang.org/tools/install) (1.70+), [Node.js](https://nodejs.org/) (v20+)。
 
-#### Development Environment
-1. Clone the repo:
+1. 克隆并安装基于前端的依赖库：
    ```bash
    git clone https://github.com/CST/myProxy.git
    cd myProxy
-   ```
-2. Install frontend packages:
-   ```bash
    npm install
    ```
-3. Boot hybrid dev-server (Vite + Cargo):
+2. 启动具备热重载的开发集成环境：
    ```bash
    npm run tauri dev
    ```
+3. 构建完整发行版的本地应用程序包（包含 Sing-Box 捆绑能力封装）：
+   ```bash
+   npm run tauri build
+   ```
 
-#### Production Build
-Compile natively coupled NSIS installers (with built-in binaries):
-```bash
-npm run tauri build
-```
-
-### 🔐 Security & Safety
-- **Strict Network Isolation**: By default, proxy core bind strictly to local loopbacks (`127.0.0.1`).
-- **Memory & Storage Safety**: Rotational file logging boundaries imposed locally.
-
-## 📄 License
-This project is licensed under the MIT License.
+## ⚖️ 许可声明与隐私
+本应用不搜集、传输且无上报任何您的节点账号或是浏览记录至官方库。（纯本地开源软件架构）。
+`myProxy` 开源遵循 **MIT License** 协议开源。

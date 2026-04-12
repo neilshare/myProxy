@@ -8,8 +8,8 @@
 }
 
 .settings-container h1 {
-    font-size: 32px;
-    font-weight: 800;
+    font-size: var(--text-3xl);
+    font-weight: 700;
     letter-spacing: -0.04em;
     color: var(--text-main);
     margin-bottom: var(--spacing-md);
@@ -28,10 +28,10 @@
 }
 
 .settings-section h2 {
-    font-size: 14px;
+    font-size: var(--text-md);
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.06em;
     color: var(--text-dim);
     margin-bottom: var(--spacing-sm);
     border-bottom: 1px solid var(--border-color);
@@ -46,7 +46,7 @@
 }
 
 .setting-item label {
-    font-size: 15px;
+    font-size: var(--text-md);
     font-weight: 600;
     color: var(--text-main);
 }
@@ -76,7 +76,7 @@
     padding: 10px 14px;
     border-radius: var(--radius-md);
     font-family: var(--font-mono);
-    font-size: 14px;
+    font-size: var(--text-md);
     min-width: 200px;
     transition: var(--transition-fast);
 }
@@ -125,9 +125,9 @@ input[type="range"]::-webkit-slider-thumb {
     color: #000;
     padding: 14px 32px;
     border-radius: var(--radius-md);
-    font-weight: 800;
+    font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.06em;
     box-shadow: 0 4px 15px var(--color-primary-glow);
     transition: var(--transition-normal);
 }
@@ -170,7 +170,7 @@ input[type="range"]::-webkit-slider-thumb {
     color: var(--color-primary);
     padding: 20px;
     font-family: var(--font-mono);
-    font-size: 14px;
+    font-size: var(--text-md);
     line-height: 1.6;
     border-radius: var(--radius-md);
 }

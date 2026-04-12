@@ -15,8 +15,8 @@
 }
 
 .rules-header h1 {
-    font-size: 28px;
-    font-weight: 800;
+    font-size: var(--text-3xl);
+    font-weight: 700;
     letter-spacing: -0.03em;
     color: var(--text-main);
 }
@@ -28,10 +28,10 @@
 }
 
 .section-title {
-    font-size: 14px;
+    font-size: var(--text-md);
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.06em;
     color: var(--text-dim);
     margin-bottom: var(--spacing-sm);
 }
@@ -74,12 +74,12 @@
 
 .config-name {
     font-weight: 600;
-    font-size: 15px;
+    font-size: var(--text-md);
     color: var(--text-main);
 }
 
 .config-desc {
-    font-size: 12px;
+    font-size: var(--text-sm);
     color: var(--text-muted);
 }
 
@@ -98,7 +98,7 @@
     padding: 14px 20px;
     background: var(--bg-card-hover);
     border-bottom: 1px solid var(--border-color);
-    font-size: 13px;
+    font-size: var(--text-base);
     font-weight: 700;
     color: var(--text-dim);
     text-transform: uppercase;
@@ -124,7 +124,7 @@
 
 .rule-type {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--text-xs);
     background: rgba(245, 158, 11, 0.1);
     color: var(--color-primary);
     padding: 2px 8px;
@@ -134,7 +134,7 @@
 
 .rule-match {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: var(--text-base);
     color: var(--text-main);
     white-space: nowrap;
     overflow: hidden;
@@ -143,7 +143,7 @@
 
 .rule-policy {
     font-weight: 700;
-    font-size: 12px;
+    font-size: var(--text-sm);
     letter-spacing: 0.05em;
 }
 
@@ -165,7 +165,7 @@ button {
     gap: 8px;
     padding: 8px 16px;
     border-radius: var(--radius-md);
-    font-size: 14px;
+    font-size: var(--text-md);
     font-weight: 600;
     transition: var(--transition-normal);
 }
@@ -251,7 +251,7 @@ button.danger:hover {
 
 .dialog-header h3 {
     margin: 0;
-    font-size: 18px;
+    font-size: var(--text-xl);
 }
 
 .dialog-body {
@@ -273,7 +273,7 @@ button.danger:hover {
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     color: var(--text-main);
-    font-size: 14px;
+    font-size: var(--text-md);
     transition: var(--transition-fast);
 }
 
@@ -342,5 +342,5 @@ input:checked + .glass-slider:before {
     text-align: center;
     color: var(--text-dim);
     font-style: italic;
-    font-size: 15px;
+    font-size: var(--text-md);
 }

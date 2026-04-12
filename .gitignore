@@ -28,6 +28,8 @@ dist-ssr
 *.pdf
 *.md
 !README.md
+!README.MD
+PRD.MD
 *.ps1
 *.py
 src-tauri/target/

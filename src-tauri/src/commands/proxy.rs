@@ -59,9 +59,6 @@ async fn prepare_config(
             "china_dns": true
         }));
 
-    // Ensure Geo data files exist
-    ensure_geo_files(&app_dir).await.map_err(|e| format!("无法获取Geo数据库文件: {}", e))?;
-
     // Generate and write config
     let full_config = generate_config(
         mode,
@@ -183,7 +180,9 @@ pub async fn start_proxy(
         validate_prerequisites(&mode)?;
         
         // Step 1-3: prepare config and dependencies
+        log::info!("Preparing sing-box config (Build Verify: {})", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
         let config_path = prepare_config(&app, &mode, node_state, &node_id, dns_config, &port_config).await?;
+        log::info!("Config path: {:?}", config_path);
 
         // Step 4: save system proxy state
         if mode == "system" {
@@ -446,95 +445,6 @@ pub async fn check_proxy_health(manager: State<'_, SingBoxManager>, port: Option
     }
 }
 
-async fn ensure_geo_files(app_dir: &std::path::Path) -> Result<(), String> {
-    let geoip_path = app_dir.join("geoip.db");
-    let geosite_path = app_dir.join("geosite.db");
-    let log_path = app_dir.join("box.log");
-
-    fn log_append(log_path: &std::path::Path, msg: &str) {
-        let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
-        let log_entry = format!("[{}] [INFO] [System] {}\n", timestamp, msg);
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_path)
-            .and_then(|mut f| {
-                use std::io::Write;
-                f.write_all(log_entry.as_bytes())
-            });
-    }
-
-    // Don't redownload if they exist
-    if geoip_path.exists() && geosite_path.exists() {
-        log::info!("Geo数据库文件已存在，跳过下载");
-        log_append(&log_path, "Geo数据库文件已存在，跳过下载");
-        return Ok(());
-    }
-
-    log_append(&log_path, "Geo数据库文件缺失，正在下载...");
-
-    let client = reqwest::Client::builder()
-        .user_agent("myProxy/0.1.0")
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    // R-7: Helper with exponential backoff retry
-    async fn download_with_retry(
-        client: &reqwest::Client,
-        url: &str,
-        dest: &std::path::Path,
-        name: &str,
-        log_path: &std::path::Path,
-    ) -> Result<(), String> {
-        let max_attempts = 3;
-        for attempt in 1..=max_attempts {
-            log::info!("正在下载{} (尝试 {}/{})...", name, attempt, max_attempts);
-            log_append(log_path, &format!("正在从GitHub下载{} (尝试 {}/{})...", name, attempt, max_attempts));
-            match client.get(url).send().await {
-                Ok(resp) => match resp.bytes().await {
-                    Ok(bytes) => {
-                        fs::write(dest, bytes)
-                            .map_err(|e| format!("无法写入{}: {}", name, e))?;
-                        log_append(log_path, &format!("{}下载成功", name));
-                        return Ok(());
-                    },
-                    Err(e) if attempt < max_attempts => {
-                        let delay = std::time::Duration::from_secs(2u64.pow(attempt as u32));
-                        log::warn!("下载{}数据失败: {}，{}秒后重试", name, e, delay.as_secs());
-                        tokio::time::sleep(delay).await;
-                    },
-                    Err(e) => return Err(format!("无法获取{}数据: {}", name, e)),
-                },
-                Err(e) if attempt < max_attempts => {
-                    let delay = std::time::Duration::from_secs(2u64.pow(attempt as u32));
-                    log::warn!("无法下载{}: {}，{}秒后重试", name, e, delay.as_secs());
-                    log_append(log_path, &format!("下载{}失败，{}秒后重试...", name, delay.as_secs()));
-                    tokio::time::sleep(delay).await;
-                },
-                Err(e) => {
-                    let err_msg = format!("无法下载{}: {}", name, e);
-                    log_append(log_path, &err_msg);
-                    return Err(err_msg);
-                }
-            }
-        }
-        Err(format!("{}下载失败，已重试{}次", name, max_attempts))
-    }
-
-    if !geoip_path.exists() {
-        let url = "https://github.com/SagerNet/sing-geoip/releases/latest/download/geoip.db";
-        download_with_retry(&client, url, &geoip_path, "geoip.db", &log_path).await?;
-    }
-
-    if !geosite_path.exists() {
-        let url = "https://github.com/SagerNet/sing-geosite/releases/latest/download/geosite.db";
-        download_with_retry(&client, url, &geosite_path, "geosite.db", &log_path).await?;
-    }
-
-    log_append(&log_path, "Geo数据库准备完成");
-    Ok(())
-}
 
 #[command]
 pub fn get_app_config() -> Result<Value, String> {

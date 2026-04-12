@@ -5,12 +5,24 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>myproxy</title>
-    <!-- Premium Font: Inter -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Removed external font CDNs to prevent startup hangs in restricted networks -->
   </head>
   <body>
+    <!-- Global Error Handler for debugging Blank Screens -->
+    <script>
+      window.addEventListener('error', function(e) {
+        var errDiv = document.createElement('div');
+        errDiv.style.cssText = 'color:red; background:white; position:absolute; z-index:9999; top:0; left:0; padding: 20px; font-family: monospace; width:100vw; height:100vh; overflow: auto;';
+        errDiv.innerHTML = '<h2>Uncaught Error!</h2><b>Message:</b> ' + e.message + '<br><b>File:</b> ' + e.filename + ':' + e.lineno + ':' + e.colno + '<br><b>Stack:</b><pre>' + (e.error ? e.error.stack : '') + '</pre>';
+        document.body.appendChild(errDiv);
+      });
+      window.addEventListener('unhandledrejection', function(e) {
+        var errDiv = document.createElement('div');
+        errDiv.style.cssText = 'color:orange; background:#222; position:absolute; z-index:9999; top:0; left:0; padding: 20px; font-family: monospace; width:100vw; height:100vh; overflow: auto;';
+        errDiv.innerHTML = '<h2>Unhandled Promise Rejection!</h2><b>Reason:</b> ' + (e.reason && e.reason.stack ? e.reason.stack : String(e.reason));
+        document.body.appendChild(errDiv);
+      });
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

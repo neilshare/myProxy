@@ -8,20 +8,57 @@
     outline-color: var(--color-primary-glow);
 }
 
+html {
+    font-size: var(--text-base);
+    text-rendering: optimizeLegibility;
+    -webkit-text-size-adjust: 100%;
+}
+
 body {
-    font-family: var(--font-body), system-ui, -apple-system, sans-serif;
+    font-family: var(--font-body);
     background-color: var(--bg-primary);
     color: var(--text-main);
-    line-height: 1.5;
+    font-size: var(--text-base);
+    line-height: var(--leading-relaxed);
+    letter-spacing: 0.01em;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     overflow: hidden;
     user-select: none;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
 }
 
 h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-heading);
     font-weight: 600;
     letter-spacing: -0.02em;
+    line-height: var(--leading-tight);
+}
+
+h1 { font-size: var(--text-3xl); }
+h2 { font-size: var(--text-2xl); }
+h3 { font-size: var(--text-xl); }
+h4 { font-size: var(--text-lg); }
+h5 { font-size: var(--text-md); }
+h6 { font-size: var(--text-base); }
+
+p, li, span, label {
+    line-height: var(--leading-relaxed);
+}
+
+small, .text-xs {
+    font-size: var(--text-xs);
+    line-height: var(--leading-normal);
+}
+
+/* Monospace / data values — always use tabular figures */
+code, pre, .mono,
+[class*="stat-value"],
+[class*="delay"],
+[class*="health-time"] {
+    font-family: var(--font-mono);
+    font-feature-settings: 'tnum';
+    letter-spacing: 0;
 }
 
 a, button, select, input[type="checkbox"], input[type="radio"], .clickable {
@@ -29,19 +66,30 @@ a, button, select, input[type="checkbox"], input[type="radio"], .clickable {
     transition: var(--transition-fast);
 }
 
+button {
+    font-family: inherit;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    border: none;
+    background: none;
+}
+
 button:disabled {
     cursor: not-allowed;
     opacity: 0.5;
 }
 
-input[type="text"], input[type="number"], textarea {
+input[type="text"], input[type="number"], textarea, select {
     font-family: inherit;
+    font-size: var(--text-base);
+    line-height: var(--leading-normal);
 }
 
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
 }
 
 ::-webkit-scrollbar-track {
