@@ -21,6 +21,12 @@ pub fn run() {
             .creation_flags(CREATE_NO_WINDOW)
             .output();
     }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("pkill")
+            .args(["-f", "sing-box"])
+            .output();
+    }
   }));
 
   tauri::Builder::default()

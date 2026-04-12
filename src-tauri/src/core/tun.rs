@@ -39,12 +39,15 @@ pub fn check_admin() -> bool {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 pub fn check_admin() -> bool {
-    // For non-Windows platforms, check if running as root
-    unsafe {
-        libc::geteuid() == 0
-    }
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn check_admin() -> bool {
+    // Linux and other Unix-like: check if running as root
+    unsafe { libc::geteuid() == 0 }
 }
 
 #[cfg(target_os = "windows")]
@@ -89,9 +92,43 @@ pub fn request_admin() -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 pub fn request_admin() -> Result<(), String> {
-    // C-3: Use pkexec to re-launch with root privileges for TUN mode
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("Failed to get current executable: {}", e))?;
+
+    log::info!("Requesting root privileges via osascript (macOS)...");
+
+    // Use osascript to display the native macOS authentication dialog
+    let script = format!(
+        r#"do shell script "open '{}'" with administrator privileges"#,
+        current_exe.display()
+    );
+
+    match std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(&script)
+        .spawn()
+    {
+        Ok(_) => {
+            log::info!("Root privilege request sent via osascript");
+            std::process::exit(0);
+        }
+        Err(e) => {
+            let err_msg = format!(
+                "无法通过 osascript 请求 root 权限: {}。\n\
+                 请尝试在终端中以 sudo 运行应用。",
+                e
+            );
+            log::error!("{}", err_msg);
+            Err(err_msg)
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn request_admin() -> Result<(), String> {
+    // Linux: Use pkexec to re-launch with root privileges for TUN mode
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("Failed to get current executable: {}", e))?;
 

@@ -24,7 +24,6 @@ serde_yaml = "0.9"
 tokio = { version = "1.43", features = ["full"] }
 reqwest = { version = "0.12", features = ["json"] }
 base64 = "0.22"
-winreg = "0.53"
 tauri-plugin-shell = "2.2.0"
 log = "0.4"
 chrono = "0.4"
@@ -32,8 +31,14 @@ tauri = { version = "2.10.3", features = ["tray-icon"] }
 tauri-plugin-log = "2"
 urlencoding = "2.1.3"
 
+[target.'cfg(windows)'.dependencies]
+winreg = "0.53"
+
 [target.'cfg(not(windows))'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dirs = "5.0"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.52"

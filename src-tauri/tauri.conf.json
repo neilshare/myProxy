@@ -38,7 +38,11 @@
     ],
     "resources": [
       "resources/config/*"
-    ]
+    ],
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "entitlements": "Entitlements.plist"
+    }
   },
   "plugins": {
     "shell": {

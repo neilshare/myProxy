@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Sandbox must be disabled: TUN needs virtual NIC creation, system proxy needs networksetup -->
+    <key>com.apple.security.app-sandbox</key>
+    <false/>
+
+    <!-- Network: allow outgoing connections (proxy client) and listening (local HTTP/SOCKS inbound) -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
+    <true/>
+
+    <!-- File access for config, logs, and rule-set cache -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+</dict>
+</plist>

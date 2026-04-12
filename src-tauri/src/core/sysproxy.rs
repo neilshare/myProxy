@@ -1,6 +1,4 @@
 #[cfg(target_os = "windows")]
-
-#[cfg(target_os = "windows")]
 use winreg::enums::*;
 #[cfg(target_os = "windows")]
 use winreg::RegKey;
@@ -32,7 +30,58 @@ impl Default for ProxyState {
     }
 }
 
-// static mut SAVED_PROXY_STATE: Option<ProxyState> = None;
+// ============================================================
+// macOS helper functions
+// ============================================================
+
+/// macOS: Get all active network service names (Wi-Fi, Ethernet, etc.)
+#[cfg(target_os = "macos")]
+fn get_active_network_services() -> Result<Vec<String>, String> {
+    let output = std::process::Command::new("networksetup")
+        .arg("-listallnetworkservices")
+        .output()
+        .map_err(|e| format!("无法执行 networksetup: {}", e))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let services: Vec<String> = stdout
+        .lines()
+        .skip(1) // First line is "An asterisk (*) denotes..."
+        .filter(|line| !line.starts_with('*') && !line.trim().is_empty())
+        .map(|s| s.trim().to_string())
+        .collect();
+
+    if services.is_empty() {
+        Ok(vec!["Wi-Fi".to_string()])
+    } else {
+        Ok(services)
+    }
+}
+
+/// macOS: Parse proxy address string into (host, port)
+/// Input can be "127.0.0.1:7890" or "http=127.0.0.1:7890;https=127.0.0.1:7890"
+#[cfg(target_os = "macos")]
+fn parse_proxy_host_port(server: &str) -> Result<(String, String), String> {
+    let addr = if server.contains('=') {
+        server
+            .split(';')
+            .find(|p| p.starts_with("http="))
+            .and_then(|p| p.split('=').nth(1))
+            .unwrap_or(server)
+    } else {
+        server
+    };
+
+    let parts: Vec<&str> = addr.rsplitn(2, ':').collect();
+    if parts.len() == 2 {
+        Ok((parts[1].to_string(), parts[0].to_string()))
+    } else {
+        Err(format!("无效的代理地址格式: {}", server))
+    }
+}
+
+// ============================================================
+// broadcast_settings_change
+// ============================================================
 
 /// Broadcast a system-wide setting refresh to allow browsers to pick up proxy settings immediately
 fn broadcast_settings_change() {
@@ -58,7 +107,14 @@ fn broadcast_settings_change() {
             std::ptr::null_mut(),
         );
     }
+
+    // macOS: System proxy changes take effect automatically via configd daemon.
+    // No manual broadcast is needed.
 }
+
+// ============================================================
+// check_proxy_permissions
+// ============================================================
 
 /// Check if we have permission to modify system proxy settings
 pub fn check_proxy_permissions() -> Result<(), String> {
@@ -73,11 +129,30 @@ pub fn check_proxy_permissions() -> Result<(), String> {
             Err(e) => Err(format!("缺少修改系统代理的权限: {}", e))
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        // Verify networksetup is available and executable
+        match std::process::Command::new("networksetup")
+            .arg("-listallnetworkservices")
+            .output()
+        {
+            Ok(output) if output.status.success() => Ok(()),
+            Ok(output) => Err(format!(
+                "networksetup 执行失败: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )),
+            Err(e) => Err(format!("无法执行 networksetup: {}", e)),
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(())
     }
 }
+
+// ============================================================
+// save_proxy_state
+// ============================================================
 
 /// Save the current system proxy state
 pub fn save_proxy_state() -> Result<ProxyState, String> {
@@ -100,11 +175,54 @@ pub fn save_proxy_state() -> Result<ProxyState, String> {
             override_list,
         })
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let services = get_active_network_services()?;
+        let service = services.first().cloned().unwrap_or_else(|| "Wi-Fi".to_string());
+
+        let output = std::process::Command::new("networksetup")
+            .args(["-getwebproxy", &service])
+            .output()
+            .map_err(|e| format!("无法读取代理设置: {}", e))?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let enabled = stdout
+            .lines()
+            .any(|l| l.trim().starts_with("Enabled:") && l.contains("Yes"));
+
+        let server_host = stdout
+            .lines()
+            .find(|l| l.trim().starts_with("Server:"))
+            .and_then(|l| l.split(':').nth(1))
+            .map(|s| s.trim().to_string());
+
+        let port = stdout
+            .lines()
+            .find(|l| l.trim().starts_with("Port:"))
+            .and_then(|l| l.split(':').nth(1))
+            .map(|s| s.trim().to_string());
+
+        let full_server = match (server_host, port) {
+            (Some(s), Some(p)) if !s.is_empty() && p != "0" => Some(format!("{}:{}", s, p)),
+            _ => None,
+        };
+
+        log::info!("macOS 保存代理状态: enabled={}, server={:?}", enabled, full_server);
+        Ok(ProxyState {
+            enabled,
+            server: full_server,
+            override_list: None,
+        })
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(ProxyState::default())
     }
 }
+
+// ============================================================
+// restore_proxy_state
+// ============================================================
 
 /// Restore the saved system proxy state
 pub fn restore_proxy_state(state: Option<ProxyState>) -> Result<(), String> {
@@ -138,11 +256,52 @@ pub fn restore_proxy_state(state: Option<ProxyState>) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(state) = state {
+            let services = get_active_network_services().unwrap_or_else(|_| vec!["Wi-Fi".to_string()]);
+
+            if state.enabled {
+                if let Some(server) = &state.server {
+                    let (host, port) = parse_proxy_host_port(server)?;
+                    for svc in &services {
+                        let _ = std::process::Command::new("networksetup")
+                            .args(["-setwebproxy", svc, &host, &port])
+                            .output();
+                        let _ = std::process::Command::new("networksetup")
+                            .args(["-setsecurewebproxy", svc, &host, &port])
+                            .output();
+                        let _ = std::process::Command::new("networksetup")
+                            .args(["-setwebproxystate", svc, "on"])
+                            .output();
+                        let _ = std::process::Command::new("networksetup")
+                            .args(["-setsecurewebproxystate", svc, "on"])
+                            .output();
+                    }
+                }
+            } else {
+                for svc in &services {
+                    let _ = std::process::Command::new("networksetup")
+                        .args(["-setwebproxystate", svc, "off"])
+                        .output();
+                    let _ = std::process::Command::new("networksetup")
+                        .args(["-setsecurewebproxystate", svc, "off"])
+                        .output();
+                }
+            }
+            log::info!("已恢复原始系统代理设置 (macOS)");
+        }
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(())
     }
 }
+
+// ============================================================
+// verify_system_proxy
+// ============================================================
 
 /// Verify that system proxy settings are correctly applied
 pub fn verify_system_proxy(expected_server: &str, expected_enabled: bool) -> Result<bool, String> {
@@ -204,11 +363,65 @@ pub fn verify_system_proxy(expected_server: &str, expected_enabled: bool) -> Res
             Ok(registry_match)
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let services = get_active_network_services().unwrap_or_else(|_| vec!["Wi-Fi".to_string()]);
+        let service = services.first().cloned().unwrap_or_else(|| "Wi-Fi".to_string());
+
+        let output = std::process::Command::new("networksetup")
+            .args(["-getwebproxy", &service])
+            .output()
+            .map_err(|e| format!("验证代理设置失败: {}", e))?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let is_enabled = stdout
+            .lines()
+            .any(|l| l.trim().starts_with("Enabled:") && l.contains("Yes"));
+
+        if expected_enabled && !expected_server.is_empty() {
+            if is_enabled {
+                // Also verify proxy port is reachable
+                let target = if expected_server.contains('=') {
+                    expected_server
+                        .split(';')
+                        .find(|p| p.starts_with("http="))
+                        .and_then(|p| p.split('=').nth(1))
+                        .unwrap_or(expected_server)
+                } else {
+                    expected_server
+                };
+
+                match std::net::TcpStream::connect_timeout(
+                    &target
+                        .parse()
+                        .map_err(|_| format!("Invalid address: {}", target))?,
+                    std::time::Duration::from_secs(2),
+                ) {
+                    Ok(_) => {
+                        log::info!("macOS proxy verification ok for {}", target);
+                        Ok(true)
+                    }
+                    Err(e) => {
+                        log::warn!("macOS proxy port unreachable: {}", e);
+                        Ok(false)
+                    }
+                }
+            } else {
+                Ok(false)
+            }
+        } else {
+            Ok(is_enabled == expected_enabled)
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(true)
     }
 }
+
+// ============================================================
+// enable_system_proxy
+// ============================================================
 
 pub fn enable_system_proxy(server: &str, bypass: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -251,11 +464,77 @@ pub fn enable_system_proxy(server: &str, bypass: &str) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let (host, port) = parse_proxy_host_port(server)?;
+        let services = get_active_network_services()?;
+
+        let bypass_domains: Vec<&str> = bypass
+            .split(';')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty() && *s != "<local>")
+            .collect();
+
+        for svc in &services {
+            // HTTP proxy
+            std::process::Command::new("networksetup")
+                .args(["-setwebproxy", svc, &host, &port])
+                .output()
+                .map_err(|e| format!("设置HTTP代理失败: {}", e))?;
+            std::process::Command::new("networksetup")
+                .args(["-setwebproxystate", svc, "on"])
+                .output()
+                .map_err(|e| format!("启用HTTP代理失败: {}", e))?;
+
+            // HTTPS proxy
+            std::process::Command::new("networksetup")
+                .args(["-setsecurewebproxy", svc, &host, &port])
+                .output()
+                .map_err(|e| format!("设置HTTPS代理失败: {}", e))?;
+            std::process::Command::new("networksetup")
+                .args(["-setsecurewebproxystate", svc, "on"])
+                .output()
+                .map_err(|e| format!("启用HTTPS代理失败: {}", e))?;
+
+            // Bypass domains
+            if !bypass_domains.is_empty() {
+                let mut args: Vec<&str> = vec!["-setproxybypassdomains", svc];
+                args.extend(&bypass_domains);
+                std::process::Command::new("networksetup")
+                    .args(&args)
+                    .output()
+                    .map_err(|e| format!("设置绕过域名失败: {}", e))?;
+            }
+        }
+
+        log::info!("macOS 系统代理已启用: {}:{}", host, port);
+
+        // Brief delay then verify
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        match verify_system_proxy(server, true) {
+            Ok(true) => {
+                log::info!("macOS 系统代理验证成功");
+                Ok(())
+            }
+            Ok(false) => {
+                log::warn!("macOS 系统代理设置验证失败，但已尝试启用");
+                Ok(()) // Non-fatal: some networks may not reflect immediately
+            }
+            Err(e) => {
+                log::warn!("验证 macOS 系统代理时出错: {}", e);
+                Ok(()) // Non-fatal
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(())
     }
 }
+
+// ============================================================
+// disable_system_proxy
+// ============================================================
 
 pub fn disable_system_proxy() -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -296,13 +575,34 @@ pub fn disable_system_proxy() -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let services = get_active_network_services().unwrap_or_else(|_| vec!["Wi-Fi".to_string()]);
+        for svc in &services {
+            let _ = std::process::Command::new("networksetup")
+                .args(["-setwebproxystate", svc, "off"])
+                .output();
+            let _ = std::process::Command::new("networksetup")
+                .args(["-setsecurewebproxystate", svc, "off"])
+                .output();
+            let _ = std::process::Command::new("networksetup")
+                .args(["-setsocksfirewallproxystate", svc, "off"])
+                .output();
+        }
+        log::info!("macOS 系统代理已禁用");
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(())
     }
 }
 
-/// Set auto-start on Windows boot
+// ============================================================
+// Auto-start management
+// ============================================================
+
+/// Set auto-start on system boot
 pub fn enable_auto_start(app_path: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -318,13 +618,53 @@ pub fn enable_auto_start(app_path: &str) -> Result<(), String> {
         log::info!("已设置开机自启动: {}", app_path);
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs::home_dir().ok_or("无法获取用户主目录")?;
+        let agents_dir = home.join("Library/LaunchAgents");
+        std::fs::create_dir_all(&agents_dir)
+            .map_err(|e| format!("无法创建 LaunchAgents 目录: {}", e))?;
+
+        let plist_path = agents_dir.join("com.myproxy.desktop.plist");
+        let plist_content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.myproxy.desktop</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{}</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <false/>
+</dict>
+</plist>"#,
+            app_path
+        );
+
+        std::fs::write(&plist_path, plist_content)
+            .map_err(|e| format!("无法写入 LaunchAgent plist: {}", e))?;
+
+        // Load into launchd
+        let _ = std::process::Command::new("launchctl")
+            .args(["load", plist_path.to_str().unwrap_or("")])
+            .output();
+
+        log::info!("macOS 开机自启已设置: {:?}", plist_path);
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(())
     }
 }
 
-/// Remove auto-start from Windows boot
+/// Remove auto-start from system boot
 pub fn disable_auto_start() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -338,7 +678,22 @@ pub fn disable_auto_start() -> Result<(), String> {
         log::info!("已移除开机自启动");
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs::home_dir().ok_or("无法获取用户主目录")?;
+        let plist_path = home.join("Library/LaunchAgents/com.myproxy.desktop.plist");
+
+        if plist_path.exists() {
+            // Unload from launchd first
+            let _ = std::process::Command::new("launchctl")
+                .args(["unload", plist_path.to_str().unwrap_or("")])
+                .output();
+            let _ = std::fs::remove_file(&plist_path);
+        }
+        log::info!("macOS 开机自启已移除");
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(())
     }
