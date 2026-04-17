@@ -41,10 +41,16 @@ pub fn generate_config(
         let tun_ipv6 = port_config.get("tun_ipv6").and_then(|v| v.as_str()).unwrap_or("fdfe:dcba:9876::1/126");
         let tun_mtu = port_config.get("tun_mtu").and_then(|v| v.as_u64()).unwrap_or(9000);
 
+        let interface_name = if cfg!(target_os = "macos") {
+            "utun233"
+        } else {
+            "myProxy-tun"
+        };
+
         inbounds.push(json!({
             "type": "tun",
             "tag": "tun-in",
-            "interface_name": "myProxy-tun",
+            "interface_name": interface_name,
             "address": [tun_ipv4, tun_ipv6],
             "mtu": tun_mtu,
             "auto_route": true,

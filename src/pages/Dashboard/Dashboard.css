@@ -248,6 +248,8 @@
     font-size: var(--text-md);
     font-weight: 600;
     font-feature-settings: 'tnum';
+    min-width: 95px;
+    display: inline-block;
 }
 
 /* Side Panel - High Density Glass */

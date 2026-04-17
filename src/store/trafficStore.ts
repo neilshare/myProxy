@@ -54,11 +54,14 @@ export const useTrafficStore = create<TrafficState>((set, get) => ({
                     down: state.total.down + event.payload.down
                 };
                 
-                // Persist
-                localStorage.setItem('traffic_total', JSON.stringify({
-                    date: new Date().toDateString(),
-                    ...newTotal
-                }));
+                // Persist max once every 5 seconds to avoid UI lag
+                if (Date.now() - (window as any).lastTrafficSave > 5000 || !(window as any).lastTrafficSave) {
+                    localStorage.setItem('traffic_total', JSON.stringify({
+                        date: new Date().toDateString(),
+                        ...newTotal
+                    }));
+                    (window as any).lastTrafficSave = Date.now();
+                }
 
                 set({
                     realtime: {

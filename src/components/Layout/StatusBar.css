@@ -56,6 +56,8 @@
     gap: 6px;
     font-family: var(--font-mono);
     color: var(--text-main);
+    width: 90px;
+    justify-content: flex-end;
 }
 
 .speed-icon {

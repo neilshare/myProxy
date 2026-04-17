@@ -203,6 +203,11 @@ impl SingBoxManager {
         };
 
         let _ = std::fs::write(&log_path, b""); // clear previous log file
+        // Ensure to remove root-owned files from previous TUN session to avoid Permission Denied
+        let app_config_dir = app.path().app_config_dir().unwrap();
+        let _ = std::fs::remove_file(app_config_dir.join("engine.log"));
+        let _ = std::fs::remove_file(app_config_dir.join("cache.db"));
+        
         log_append("Starting sing-box engine...");
 
         // ── TUN mode: requires elevated privileges ──
