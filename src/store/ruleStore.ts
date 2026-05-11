@@ -105,9 +105,9 @@ export const useRuleStore = create<RuleState>((set, get) => ({
     getRuleContent: async (url) => {
         try {
             return await invoke<string>('get_rule_set_content', { url });
-        } catch (e: any) {
+        } catch (e: unknown) {
             console.error('Failed to get rule content', e);
-            return `Error: ${e.toString()}`;
+            return `Error: ${String(e)}`;
         }
     },
 }));

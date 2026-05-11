@@ -4,8 +4,8 @@ fn main() {
 
     #[cfg(target_os = "windows")]
     {
-        let windows_attributes = tauri_build::WindowsAttributes::new()
-            .app_manifest(r#"
+        let windows_attributes = tauri_build::WindowsAttributes::new().app_manifest(
+            r#"
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <dependency>
     <dependentAssembly>
@@ -27,7 +27,8 @@ fn main() {
     </security>
   </trustInfo>
 </assembly>
-"#);
+"#,
+        );
         attrs = attrs.windows_attributes(windows_attributes);
     }
 

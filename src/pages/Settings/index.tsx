@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useSettingsStore } from '../../store/settingsStore';
+import type { Theme } from '../../store/settingsStore';
 import { FileEdit, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import './Settings.css';
@@ -41,7 +42,7 @@ export default function Settings() {
                 <h2>{t('settings.appearance')}</h2>
                 <div className="setting-item">
                     <label>{t('settings.theme')}</label>
-                    <select value={theme} onChange={(e) => setTheme(e.target.value as any)}>
+                    <select value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
                         <option value="dark">{t('settings.themeDark')}</option>
                         <option value="light">{t('settings.themeLight')}</option>
                         <option value="system">{t('settings.themeSystem')}</option>

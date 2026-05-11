@@ -1,15 +1,36 @@
+use reqwest::StatusCode;
+use serde_json::json;
 use std::io::SeekFrom;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Mutex;
-use serde_json::json;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn is_successful_clash_status(status: StatusCode) -> bool {
+    status.is_success()
+}
+
+async fn ensure_clash_success(resp: reqwest::Response, action: &str) -> Result<(), String> {
+    let status = resp.status();
+    if is_successful_clash_status(status) {
+        return Ok(());
+    }
+
+    let body = resp.text().await.unwrap_or_default();
+    let detail = if body.trim().is_empty() {
+        status.to_string()
+    } else {
+        format!("{}: {}", status, body.trim())
+    };
+
+    Err(format!("Clash API {} failed ({})", action, detail))
+}
 
 // Windows: wrapper for process handle to cross thread boundaries
 #[cfg(target_os = "windows")]
@@ -29,6 +50,8 @@ pub struct SingBoxManager {
     /// Windows-only: elevated process handle for lifecycle management
     #[cfg(target_os = "windows")]
     elevated_process: Mutex<Option<SendHandle>>,
+    /// H-2: Clash API secret for authenticated requests
+    clash_secret: Mutex<String>,
 }
 
 impl SingBoxManager {
@@ -39,7 +62,19 @@ impl SingBoxManager {
             elevated_pid: Mutex::new(None),
             #[cfg(target_os = "windows")]
             elevated_process: Mutex::new(None),
+            clash_secret: Mutex::new(String::new()),
         }
+    }
+
+    /// H-2: Set the Clash API secret for this session
+    pub async fn set_clash_secret(&self, secret: String) {
+        let mut guard = self.clash_secret.lock().await;
+        *guard = secret;
+    }
+
+    /// H-2: Get the current Clash API secret
+    pub async fn get_clash_secret(&self) -> String {
+        self.clash_secret.lock().await.clone()
     }
 
     /// Resolve the sing-box sidecar binary path (platform-aware)
@@ -188,9 +223,7 @@ impl SingBoxManager {
         let log_path = app.path().app_config_dir().unwrap().join("box.log");
 
         let log_append = |msg: &str| {
-            let timestamp = chrono::Local::now()
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string();
+            let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
             let log_entry = format!("[{}] [INFO] [System] {}\n", timestamp, msg);
             let _ = std::fs::OpenOptions::new()
                 .create(true)
@@ -203,11 +236,11 @@ impl SingBoxManager {
         };
 
         let _ = std::fs::write(&log_path, b""); // clear previous log file
-        // Ensure to remove root-owned files from previous TUN session to avoid Permission Denied
+                                                // Ensure to remove root-owned files from previous TUN session to avoid Permission Denied
         let app_config_dir = app.path().app_config_dir().unwrap();
         let _ = std::fs::remove_file(app_config_dir.join("engine.log"));
         let _ = std::fs::remove_file(app_config_dir.join("cache.db"));
-        
+
         log_append("Starting sing-box engine...");
 
         // ── TUN mode: requires elevated privileges ──
@@ -227,7 +260,7 @@ impl SingBoxManager {
 
                 // Use ShellExecuteExW to get a process handle
                 use windows_sys::Win32::UI::Shell::{
-                    ShellExecuteExW, SHELLEXECUTEINFOW, SEE_MASK_NOCLOSEPROCESS,
+                    ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
                 };
                 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
@@ -252,13 +285,9 @@ impl SingBoxManager {
 
                     unsafe {
                         if ShellExecuteExW(&mut info) != 0 {
-                            log::info!(
-                                "Elevated sing-box started, hProcess: {:?}",
-                                info.hProcess
-                            );
-                            let pid = windows_sys::Win32::System::Threading::GetProcessId(
-                                info.hProcess,
-                            );
+                            log::info!("Elevated sing-box started, hProcess: {:?}", info.hProcess);
+                            let pid =
+                                windows_sys::Win32::System::Threading::GetProcessId(info.hProcess);
                             (Some(SendHandle(info.hProcess)), Some(pid))
                         } else {
                             (None, None)
@@ -461,8 +490,7 @@ impl SingBoxManager {
                                     }
                                     pos += n as u64;
                                     // Throttle for UI — prevents freezing when sing-box outputs many lines rapidly
-                                    tokio::time::sleep(std::time::Duration::from_millis(100))
-                                        .await;
+                                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                                 }
                                 _ => {
                                     // ── Periodic health check every 15 seconds ──
@@ -474,8 +502,7 @@ impl SingBoxManager {
                                                 .creation_flags(CREATE_NO_WINDOW)
                                                 .output();
                                             if let Ok(out) = out {
-                                                let list =
-                                                    String::from_utf8_lossy(&out.stdout);
+                                                let list = String::from_utf8_lossy(&out.stdout);
                                                 if !list.contains("sing-box") {
                                                     log::error!("sing-box process not found in tasklist (mode={})", mode_str);
                                                     let _ = app_clone.emit(
@@ -493,9 +520,7 @@ impl SingBoxManager {
                                                 .args(["-f", "sing-box"])
                                                 .output();
                                             if let Ok(out) = out {
-                                                if out.stdout.is_empty()
-                                                    || !out.status.success()
-                                                {
+                                                if out.stdout.is_empty() || !out.status.success() {
                                                     log::error!("sing-box process not found via pgrep (mode={})", mode_str);
                                                     let _ = app_clone.emit(
                                                         "singbox-error",
@@ -508,8 +533,7 @@ impl SingBoxManager {
 
                                         last_health_check = std::time::Instant::now();
                                     }
-                                    tokio::time::sleep(std::time::Duration::from_millis(500))
-                                        .await;
+                                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                                 }
                             }
                         } else {
@@ -526,37 +550,45 @@ impl SingBoxManager {
         Ok(())
     }
 
+    /// H-4: Stop sing-box using precise PID/handle — never kill by process name
     pub async fn stop(&self) -> Result<(), String> {
-        // Kill managed child process
+        // 1. Kill managed sidecar child process (Tauri-managed)
         let mut child_guard = self.child.lock().await;
         if let Some(child) = child_guard.take() {
+            log::info!("Killing managed sidecar child process");
             let _ = child.kill();
         }
 
-        // Clear elevated PID
-        let mut pid_guard = self.elevated_pid.lock().await;
-        *pid_guard = None;
-
-        // Platform-specific: kill any lingering sing-box processes
+        // 2. Kill elevated process precisely by handle/PID
         #[cfg(target_os = "windows")]
         {
             let mut process_guard = self.elevated_process.lock().await;
-            *process_guard = None;
-
-            let _ = std::process::Command::new("taskkill")
-                .args(["/F", "/IM", "sing-box*.exe", "/T"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
+            if let Some(handle) = process_guard.take() {
+                log::info!("Terminating elevated process via Windows handle");
+                unsafe {
+                    windows_sys::Win32::System::Threading::TerminateProcess(handle.0, 1);
+                    windows_sys::Win32::Foundation::CloseHandle(handle.0);
+                }
+            }
         }
 
-        #[cfg(target_os = "macos")]
+        // 3. Kill elevated process by PID on non-Windows platforms
+        #[cfg(not(target_os = "windows"))]
         {
-            let _ = std::process::Command::new("pkill")
-                .args(["-f", "sing-box"])
-                .output();
+            let pid_guard = self.elevated_pid.lock().await;
+            if let Some(pid) = *pid_guard {
+                log::info!("Killing elevated process by PID: {}", pid);
+                let _ = std::process::Command::new("kill")
+                    .args(["-9", &pid.to_string()])
+                    .output();
+            }
         }
 
-        // Abort log tailing task
+        // 4. Clear elevated PID
+        let mut pid_guard = self.elevated_pid.lock().await;
+        *pid_guard = None;
+
+        // 5. Abort log tailing task
         let mut log_guard = self.log_task.lock().await;
         if let Some(task) = log_guard.take() {
             task.abort();
@@ -591,9 +623,7 @@ impl SingBoxManager {
     /// 检查代理服务是否健康
     pub async fn check_health(&self, http_port: u16) -> Result<bool, String> {
         // 检查端口是否可连接
-        if let Err(e) = self.check_port(http_port).await {
-            return Err(e);
-        }
+        self.check_port(http_port).await?;
 
         // 检查进程是否在运行
         let child_guard = self.child.lock().await;
@@ -608,54 +638,123 @@ impl SingBoxManager {
         Ok(true)
     }
 
-    /// 使用 Clash API 更新代理模式 (Rule, Global, Direct)
-    pub async fn update_clash_mode(&self, mode: &str) -> Result<(), String> {
-        let client = reqwest::Client::new();
-        let body = json!({ "mode": mode });
-
-        client
-            .patch("http://127.0.0.1:9090/configs")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("Clash API 请求失败: {}", e))?;
-
-        Ok(())
+    /// H-2: Build an authenticated reqwest client for Clash API calls
+    async fn clash_client(&self) -> reqwest::Client {
+        reqwest::Client::new()
     }
 
-    /// 使用 Clash API 更新当前选中的节点
-    pub async fn update_clash_proxy(&self, node_id: &str) -> Result<(), String> {
-        let client = reqwest::Client::new();
-        let body = json!({ "name": node_id });
+    /// H-2: Build authorization header value
+    async fn clash_auth_header(&self) -> String {
+        let secret = self.clash_secret.lock().await;
+        format!("Bearer {}", *secret)
+    }
 
-        client
-            .put("http://127.0.0.1:9090/proxies/proxy")
+    /// 使用 Clash API 更新代理模式 (Rule, Global, Direct)
+    pub async fn update_clash_mode(&self, mode: &str) -> Result<(), String> {
+        let client = self.clash_client().await;
+        let auth = self.clash_auth_header().await;
+        let body = json!({ "mode": mode });
+
+        let resp = client
+            .patch("http://127.0.0.1:9090/configs")
+            .header("Authorization", &auth)
             .json(&body)
             .send()
             .await
             .map_err(|e| format!("Clash API 请求失败: {}", e))?;
 
-        Ok(())
+        ensure_clash_success(resp, "update mode").await
+    }
+
+    /// H-1: Use Clash API to select a node within the selector outbound
+    /// node_tag should be the outbound tag (e.g. "node-abc123")
+    pub async fn update_clash_proxy(&self, node_tag: &str) -> Result<(), String> {
+        let client = self.clash_client().await;
+        let auth = self.clash_auth_header().await;
+        let body = json!({ "name": node_tag });
+
+        let resp = client
+            .put("http://127.0.0.1:9090/proxies/proxy")
+            .header("Authorization", &auth)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("Clash API 请求失败: {}", e))?;
+
+        ensure_clash_success(resp, "select proxy").await
+    }
+
+    /// H-2: Fetch traffic data with authentication
+    pub async fn get_traffic_url(&self) -> (String, String) {
+        let auth = self.clash_auth_header().await;
+        ("http://127.0.0.1:9090/traffic".to_string(), auth)
+    }
+
+    /// H-2: Fetch connections data with authentication
+    pub async fn get_connections_url(&self) -> (String, String) {
+        let auth = self.clash_auth_header().await;
+        ("http://127.0.0.1:9090/connections".to_string(), auth)
     }
 }
 
-/// Safety net: ensure sing-box process is cleaned up even on panic/drop
+/// H-4: Safety net — use precise PID/handle cleanup, never kill by process name
+impl Default for SingBoxManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drop for SingBoxManager {
     fn drop(&mut self) {
+        // Try to kill managed sidecar child
+        if let Ok(mut guard) = self.child.try_lock() {
+            if let Some(child) = guard.take() {
+                let _ = child.kill();
+            }
+        }
+
         #[cfg(target_os = "windows")]
         {
-            // Best-effort cleanup — we can't .await in Drop, so use sync approach
-            let _ = std::process::Command::new("taskkill")
-                .args(["/F", "/IM", "sing-box*.exe", "/T"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
+            // Terminate elevated process via saved handle
+            if let Ok(mut guard) = self.elevated_process.try_lock() {
+                if let Some(handle) = guard.take() {
+                    unsafe {
+                        windows_sys::Win32::System::Threading::TerminateProcess(handle.0, 1);
+                        windows_sys::Win32::Foundation::CloseHandle(handle.0);
+                    }
+                }
+            }
         }
 
         #[cfg(target_os = "macos")]
         {
-            let _ = std::process::Command::new("pkill")
-                .args(["-f", "sing-box"])
-                .output();
+            // Kill elevated process by saved PID
+            if let Ok(guard) = self.elevated_pid.try_lock() {
+                if let Some(pid) = *guard {
+                    let _ = std::process::Command::new("kill")
+                        .args(["-9", &pid.to_string()])
+                        .output();
+                }
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clash_api_status_must_be_successful() {
+        assert!(is_successful_clash_status(reqwest::StatusCode::NO_CONTENT));
+        assert!(is_successful_clash_status(reqwest::StatusCode::OK));
+
+        assert!(!is_successful_clash_status(
+            reqwest::StatusCode::UNAUTHORIZED
+        ));
+        assert!(!is_successful_clash_status(reqwest::StatusCode::NOT_FOUND));
+        assert!(!is_successful_clash_status(
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR
+        ));
     }
 }

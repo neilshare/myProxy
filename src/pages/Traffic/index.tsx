@@ -29,30 +29,32 @@ interface TrafficPoint {
     download: number;
 }
 
+interface ConnectionsResponse {
+    connections?: Connection[];
+}
+
+function createInitialTrafficData(timeLocale: string): TrafficPoint[] {
+    const initialData: TrafficPoint[] = [];
+    const now = new Date();
+    for (let i = 6; i >= 0; i--) {
+        const time = new Date(now.getTime() - i * 5000);
+        initialData.push({
+            time: time.toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            upload: 0,
+            download: 0
+        });
+    }
+    return initialData;
+}
+
 export default function Traffic() {
     const { t, i18n } = useTranslation();
     const { realtime, total, isPolling, startPolling, stopPolling } = useTrafficStore();
     const { isConnected } = useProxyStore();
-    const [trafficData, setTrafficData] = useState<TrafficPoint[]>([]);
+    const timeLocale = i18n.language === 'zh-CN' ? 'zh-CN' : 'en-US';
+    const [trafficData, setTrafficData] = useState<TrafficPoint[]>(() => createInitialTrafficData(timeLocale));
     const [connections, setConnections] = useState<Connection[]>([]);
     const [showConnections, setShowConnections] = useState(false);
-
-    const timeLocale = i18n.language === 'zh-CN' ? 'zh-CN' : 'en-US';
-
-    // Initialize traffic data with empty points
-    useEffect(() => {
-        const initialData: TrafficPoint[] = [];
-        const now = new Date();
-        for (let i = 6; i >= 0; i--) {
-            const time = new Date(now.getTime() - i * 5000);
-            initialData.push({
-                time: time.toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-                upload: 0,
-                download: 0
-            });
-        }
-        setTrafficData(initialData);
-    }, [timeLocale]);
 
     // Start/stop polling based on connection state
     useEffect(() => {
@@ -95,7 +97,7 @@ export default function Traffic() {
 
         const fetchConnections = async () => {
             try {
-                const result = await invoke<any>('get_connections');
+                const result = await invoke<ConnectionsResponse>('get_connections');
                 if (result && Array.isArray(result.connections)) {
                     setConnections(result.connections);
                 }
@@ -179,7 +181,7 @@ export default function Traffic() {
                         <Tooltip
                             contentStyle={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)', borderRadius: '8px' }}
                             itemStyle={{ color: 'var(--text-main)' }}
-                            formatter={(value: any, name: any) => [formatSpeed(Number(value) || 0), name]}
+                            formatter={(value: unknown, name: unknown) => [formatSpeed(Number(value) || 0), String(name)]}
                             labelFormatter={(label) => `${t('traffic.time')}: ${label}`}
                         />
                         <Area type="monotone" dataKey="download" stroke="#3FB950" fillOpacity={1} fill="url(#colorDown)" name={t('traffic.download')} isAnimationActive={false} />

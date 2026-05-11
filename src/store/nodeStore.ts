@@ -7,7 +7,14 @@ export interface Node {
     name: string;
     type: string;
     delay?: number;
-    config?: any;
+    config?: {
+        server?: string;
+        server_port?: number;
+        cipher?: string;
+        security?: string;
+        method?: string;
+        [key: string]: unknown;
+    };
 }
 
 interface NodeState {

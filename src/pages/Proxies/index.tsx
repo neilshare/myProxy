@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNodeStore } from '../../store/nodeStore';
+import type { Node } from '../../store/nodeStore';
 import { useProxyStore } from '../../store/proxyStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useTranslation } from 'react-i18next';
@@ -83,7 +84,7 @@ export default function Proxies() {
             setIsAddDialogOpen(false);
             setPasteToast(t('proxies.addSubSuccess'));
             setTimeout(() => setPasteToast(''), 2500);
-        } catch (e: any) {
+        } catch (e: unknown) {
             setPasteToast(`${t('proxies.addSubFailure')}: ${e}`);
             setTimeout(() => setPasteToast(''), 3000);
         }
@@ -136,12 +137,12 @@ export default function Proxies() {
         }
     };
 
-    const getEncryption = (node: any) => {
+    const getEncryption = (node: Node) => {
         if (!node.config) return '-';
         return node.config.cipher || node.config.security || node.config.method || 'auto';
     };
 
-    const getServerDisplay = (node: any) => {
+    const getServerDisplay = (node: Node) => {
         if (!node.config?.server) return '-';
         return `${node.config.server}:${node.config.server_port || 443}`;
     };
@@ -333,7 +334,7 @@ export default function Proxies() {
                                             </button>
                                             <button
                                                 className="row-action-btn delete"
-                                                onClick={(e) => handleDeleteNode(e as any, node.id)}
+                                                onClick={(e) => handleDeleteNode(e, node.id)}
                                                 title={t('proxies.deleteNode')}
                                             >
                                                 <Trash2 size={14} />

@@ -43,7 +43,7 @@ export default function App() {
     let unlistenTray: UnlistenFn | null = null;
     const setupListener = async () => {
       unlistenTray = await listen<string>('tray-mode-switch', (event) => {
-        setMode(event.payload as any);
+        setMode(event.payload);
       });
     };
     setupListener();

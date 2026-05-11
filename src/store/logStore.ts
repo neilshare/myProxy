@@ -24,7 +24,7 @@ export interface LogEntry {
     source: LogSource;
     message: string;
     details?: string;       // 详细信息，如错误堆栈
-    context?: Record<string, any>; // 上下文信息
+    context?: Record<string, unknown>; // 上下文信息
 }
 
 interface LogState {

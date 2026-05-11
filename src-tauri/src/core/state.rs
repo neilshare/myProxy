@@ -1,6 +1,6 @@
-use tokio::sync::Mutex;
 use crate::core::sysproxy::ProxyState;
 use std::time::Instant;
+use tokio::sync::Mutex;
 
 /// A-1: Centralized state machine for proxy lifecycle management
 #[derive(Debug, Clone)]
@@ -60,5 +60,11 @@ impl AppState {
             lifecycle: Mutex::new(ProxyLifecycle::Idle),
             language: Mutex::new("en-US".to_string()),
         }
+    }
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
     }
 }

@@ -18,6 +18,7 @@ interface TrafficState {
 }
 
 let unlistenTraffic: UnlistenFn | null = null;
+let lastTrafficSave = 0;
 
 // Initialize total from localStorage if it's the same day
 const getInitialTotal = () => {
@@ -55,12 +56,12 @@ export const useTrafficStore = create<TrafficState>((set, get) => ({
                 };
                 
                 // Persist max once every 5 seconds to avoid UI lag
-                if (Date.now() - (window as any).lastTrafficSave > 5000 || !(window as any).lastTrafficSave) {
+                if (Date.now() - lastTrafficSave > 5000 || !lastTrafficSave) {
                     localStorage.setItem('traffic_total', JSON.stringify({
                         date: new Date().toDateString(),
                         ...newTotal
                     }));
-                    (window as any).lastTrafficSave = Date.now();
+                    lastTrafficSave = Date.now();
                 }
 
                 set({

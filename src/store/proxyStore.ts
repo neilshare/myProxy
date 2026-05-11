@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { useNodeStore } from './nodeStore';
 import { useLogStore } from './logStore';
+import { useSettingsStore } from './settingsStore';
 
 export type ProxyMode = 'off' | 'system' | 'tun' | 'rule';
 
@@ -27,7 +28,33 @@ interface ProxyState {
     lastHealthStatus: boolean | null; // R-6: track status changes to avoid log flooding
 }
 
+interface PersistedProxyState {
+    active_node_id?: string;
+    mode?: string;
+    global_proxy?: boolean;
+}
+
+interface ProxyHealthResult {
+    healthy: boolean;
+    message?: string;
+}
+
 let healthCheckInterval: ReturnType<typeof setInterval> | null = null;
+
+/// M-1: Helper to build port/DNS config from settingsStore
+function getSettingsConfig() {
+    const settings = useSettingsStore.getState();
+    return {
+        portConfig: {
+            http: settings.mixedPort || 27890,
+            socks: settings.socksPort || 27891,
+        },
+        dnsConfig: [
+            ...(settings.dnsRemote ? [{ tag: 'user-remote-dns', type: 'tls', server: settings.dnsRemote }] : []),
+            ...(settings.dnsLocal ? [{ tag: 'user-local-dns', type: 'udp', server: settings.dnsLocal }] : []),
+        ],
+    };
+}
 
 export const useProxyStore = create<ProxyState>((set, get) => ({
     isConnected: false,
@@ -43,7 +70,7 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
 
     fetchProxyState: async () => {
         try {
-            const state: any = await invoke('get_proxy_state');
+            const state = await invoke<PersistedProxyState>('get_proxy_state');
             set({
                 activeNodeId: state.active_node_id || '',
                 mode: state.mode || 'rule',
@@ -61,6 +88,22 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
         const { isConnected, activeNodeId, globalProxy } = get();
         const logStore = useLogStore.getState();
 
+        // M-4: "off" mode should stop the proxy entirely, not restart with mode=off
+        if (mode === 'off' && isConnected) {
+            logStore.addOperationLog('正在停止代理（Off 模式）...');
+            try {
+                get().stopHealthCheck();
+                await invoke('stop_proxy');
+                set({ isConnected: false, isHealthy: false, mode: 'off' });
+                await invoke('save_proxy_state', { nodeId: activeNodeId, mode: 'off', globalProxy });
+                logStore.addOperationLog('代理已停止');
+            } catch (e) {
+                logStore.addErrorLog('停止代理失败', String(e));
+                set({ lastError: String(e) });
+            }
+            return;
+        }
+
         // 1. Update state and persist
         set({ mode });
         await invoke('save_proxy_state', { nodeId: activeNodeId, mode, globalProxy });
@@ -71,13 +114,14 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
             logStore.addOperationLog('模式切换中，正在重启代理引擎...');
             try {
                 const nodeId = activeNodeId;
-                const appConfig: any = await invoke('get_app_config');
+                // M-1: Use settings from settingsStore instead of hardcoded defaults
+                const { portConfig, dnsConfig } = getSettingsConfig();
                 
                 await invoke('restart_proxy', {
                     mode,
                     nodeId,
-                    dnsConfig: {},
-                    portConfig: appConfig.default_ports
+                    dnsConfig,
+                    portConfig,
                 });
                 
                 // Sync settings after restart
@@ -110,12 +154,13 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
                 logStore.addErrorLog('全局代理设置热重载失败，正在尝试全量重启...', String(e));
                 // Fallback to restart if API fails
                 try {
-                    const appConfig: any = await invoke('get_app_config');
+                    // M-1: Use settings from settingsStore
+                    const { portConfig, dnsConfig } = getSettingsConfig();
                     await invoke('restart_proxy', {
                         mode,
                         nodeId: activeNodeId,
-                        dnsConfig: {},
-                        portConfig: appConfig.default_ports
+                        dnsConfig,
+                        portConfig,
                     });
                     logStore.addOperationLog('全量重启完成');
                 } catch (restartErr) {
@@ -143,7 +188,7 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
         logStore.addOperationLog(`已选择节点: ${selectedNode.name}`, 
             `类型: ${selectedNode.type}, ID: ${nodeId}`);
 
-        // 2. If connected, hot-reload node via API
+        // 2. If connected, hot-reload node via API (H-1: now works with selector outbound)
         if (isConnected) {
             logStore.addOperationLog('正在通过 API 热切换节点...');
             try {
@@ -156,12 +201,13 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
                 logStore.addErrorLog('节点热切换失败，正在尝试全量重启...', String(e));
                 // Fallback to restart
                 try {
-                    const appConfig: any = await invoke('get_app_config');
+                    // M-1: Use settings from settingsStore
+                    const { portConfig, dnsConfig } = getSettingsConfig();
                     await invoke('restart_proxy', {
                         mode,
                         nodeId,
-                        dnsConfig: {},
-                        portConfig: appConfig.default_ports
+                        dnsConfig,
+                        portConfig,
                     });
                     logStore.addOperationLog('全量重启完成');
                 } catch (restartErr) {
@@ -189,20 +235,25 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
                 return;
             }
 
+            // M-4: Don't allow connect in 'off' mode — auto-switch to 'system'
+            const effectiveMode = mode === 'off' ? 'system' : mode;
+            if (mode === 'off') {
+                set({ mode: 'system' });
+            }
+
             set({ isConnecting: true });
             logStore.addOperationLog('正在连接代理...', 
-                `节点: ${selectedNode.name}, 模式: ${mode}`);
+                `节点: ${selectedNode.name}, 模式: ${effectiveMode}`);
 
             try {
-                const appConfig: any = await invoke('get_app_config');
-                const dnsConfig = {};
-                const portConfig = appConfig.default_ports;
+                // M-1: Use settings from settingsStore instead of hardcoded defaults
+                const { portConfig, dnsConfig } = getSettingsConfig();
 
                 await invoke('start_proxy', {
-                    mode,
+                    mode: effectiveMode,
                     nodeId: activeNodeId,
                     dnsConfig,
-                    portConfig
+                    portConfig,
                 });
 
                 // Important: Sync the runtime settings (node and global mode) immediately after start
@@ -215,7 +266,7 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
                 logStore.addOperationLog('代理连接成功');
                 // 启动健康检查
                 get().startHealthCheck();
-            } catch (err: any) {
+            } catch (err: unknown) {
                 console.error('Connection failed', err);
                 set({ isConnected: false, lastError: String(err) });
                 logStore.addErrorLog('代理连接失败', String(err));
@@ -249,7 +300,7 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
         }
 
         try {
-            const result: any = await invoke('check_proxy_health');
+            const result = await invoke<ProxyHealthResult>('check_proxy_health');
             const nowHealthy = result.healthy;
             
             // R-6: Only log on status change to avoid flooding

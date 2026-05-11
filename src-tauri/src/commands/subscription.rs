@@ -1,9 +1,9 @@
-use tauri::command;
-use serde_json::Value;
 use crate::core::subscription::fetch_subscription;
-use tokio::sync::Mutex;
+use serde_json::Value;
 use std::fs;
+use tauri::command;
 use tauri::{AppHandle, Manager};
+use tokio::sync::Mutex;
 
 // A simple in-memory store for nodes. In a real app this would be saved to disk.
 pub struct NodeState(pub Mutex<Vec<Value>>);
@@ -17,7 +17,8 @@ fn get_nodes_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 
 fn save_nodes_to_disk(app: &AppHandle, nodes: &Vec<Value>) -> Result<(), String> {
     let path = get_nodes_path(app)?;
-    let app_dir = app.path()
+    let app_dir = app
+        .path()
         .app_config_dir()
         .map_err(|_| "Config dir fail".to_string())?;
     if !app_dir.exists() {
@@ -29,7 +30,11 @@ fn save_nodes_to_disk(app: &AppHandle, nodes: &Vec<Value>) -> Result<(), String>
 }
 
 #[command]
-pub async fn add_subscription(app: AppHandle, url: String, state: tauri::State<'_, NodeState>) -> Result<Vec<Value>, String> {
+pub async fn add_subscription(
+    app: AppHandle,
+    url: String,
+    state: tauri::State<'_, NodeState>,
+) -> Result<Vec<Value>, String> {
     let url_trim = url.trim();
     let content = if url_trim.starts_with("http://") || url_trim.starts_with("https://") {
         log::info!("Fetching subscription from: {}", url);
@@ -39,7 +44,7 @@ pub async fn add_subscription(app: AppHandle, url: String, state: tauri::State<'
     };
 
     let nodes = crate::core::subscription::parse_subscription(&content);
-    
+
     if nodes.is_empty() {
         return Err("No valid nodes found in the provided link/content".to_string());
     }
@@ -47,17 +52,20 @@ pub async fn add_subscription(app: AppHandle, url: String, state: tauri::State<'
     // Save to state
     let mut guarded_nodes = state.0.lock().await;
     guarded_nodes.extend(nodes.clone());
-    
+
     // Persist
     save_nodes_to_disk(&app, &guarded_nodes)?;
-    
+
     Ok(nodes)
 }
 
 #[command]
-pub async fn get_nodes(app: AppHandle, state: tauri::State<'_, NodeState>) -> Result<Vec<Value>, String> {
+pub async fn get_nodes(
+    app: AppHandle,
+    state: tauri::State<'_, NodeState>,
+) -> Result<Vec<Value>, String> {
     let mut nodes = state.0.lock().await;
-    
+
     if nodes.is_empty() {
         if let Ok(path) = get_nodes_path(&app) {
             if path.exists() {
@@ -69,12 +77,16 @@ pub async fn get_nodes(app: AppHandle, state: tauri::State<'_, NodeState>) -> Re
             }
         }
     }
-    
+
     Ok(nodes.clone())
 }
 
 #[command]
-pub async fn delete_node(app: AppHandle, id: String, state: tauri::State<'_, NodeState>) -> Result<(), String> {
+pub async fn delete_node(
+    app: AppHandle,
+    id: String,
+    state: tauri::State<'_, NodeState>,
+) -> Result<(), String> {
     let mut nodes = state.0.lock().await;
     nodes.retain(|n| n["id"].as_str() != Some(&id));
     save_nodes_to_disk(&app, &nodes)?;

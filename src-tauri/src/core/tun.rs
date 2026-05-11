@@ -1,13 +1,9 @@
-/// Helper for TUN mode permission requests and setup
+//! Helper for TUN mode permission requests and setup
 
 #[cfg(target_os = "windows")]
 pub fn check_admin() -> bool {
-    use windows_sys::Win32::Security::{
-        GetTokenInformation, 
-        TokenElevation,
-        TOKEN_QUERY,
-    };
-    use windows_sys::Win32::Foundation::{HANDLE, CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_QUERY};
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     unsafe {
@@ -52,13 +48,13 @@ pub fn check_admin() -> bool {
 
 #[cfg(target_os = "windows")]
 pub fn request_admin() -> Result<(), String> {
-    use std::process::Command;
     use std::os::windows::process::CommandExt;
+    use std::process::Command;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
     const ERROR_CANCELLED: i32 = 1223;
 
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("Failed to get current executable: {}", e))?;
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Failed to get current executable: {}", e))?;
 
     let script = format!(
         "Start-Process -FilePath '{}' -ArgumentList 'run', '-c', '\"{}\"' -Verb RunAs -WindowStyle Hidden",
@@ -77,7 +73,7 @@ pub fn request_admin() -> Result<(), String> {
         Ok(_) => {
             log::info!("Admin privilege request sent");
             std::process::exit(0);
-        },
+        }
         Err(e) => {
             if let Some(raw_os_error) = e.raw_os_error() {
                 if raw_os_error == ERROR_CANCELLED {
@@ -94,8 +90,8 @@ pub fn request_admin() -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 pub fn request_admin() -> Result<(), String> {
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("Failed to get current executable: {}", e))?;
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Failed to get current executable: {}", e))?;
 
     log::info!("Requesting root privileges via osascript (macOS)...");
 
@@ -129,8 +125,8 @@ pub fn request_admin() -> Result<(), String> {
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn request_admin() -> Result<(), String> {
     // Linux: Use pkexec to re-launch with root privileges for TUN mode
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("Failed to get current executable: {}", e))?;
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Failed to get current executable: {}", e))?;
 
     log::info!("Requesting root privileges via pkexec...");
 
@@ -143,7 +139,10 @@ pub fn request_admin() -> Result<(), String> {
             std::process::exit(0);
         }
         Err(e) => {
-            let err_msg = format!("Failed to request root privileges: {}. Ensure pkexec (polkit) is installed.", e);
+            let err_msg = format!(
+                "Failed to request root privileges: {}. Ensure pkexec (polkit) is installed.",
+                e
+            );
             log::error!("{}", err_msg);
             Err(err_msg)
         }

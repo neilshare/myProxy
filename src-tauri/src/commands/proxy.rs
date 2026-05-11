@@ -1,20 +1,32 @@
-use tauri::{AppHandle, command, State, Manager};
-use serde_json::Value;
-use std::fs;
+use crate::commands::subscription::NodeState;
+use crate::core::config_gen::generate_config;
 use crate::core::singbox::SingBoxManager;
 use crate::core::state::{AppState, ProxyLifecycle};
-use crate::core::config_gen::generate_config;
-use crate::commands::subscription::NodeState;
 use crate::tray::update_tray_menu;
+use serde_json::Value;
+use std::fs;
+use tauri::{command, AppHandle, Manager, State};
 
 // ────────────────────────────────────────────────────────────────────
 // A-2: Decomposed helper functions for start_proxy pipeline
 // ────────────────────────────────────────────────────────────────────
 
+/// H-2: Generate a random secret for Clash API authentication
+fn generate_clash_secret() -> String {
+    use rand::RngCore;
+
+    let mut bytes = [0_u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{:02x}", byte)).collect()
+}
+
+fn should_preserve_system_proxy_state(mode: &str) -> bool {
+    matches!(mode, "system" | "rule" | "global")
+}
+
 /// Step 0: Validate mode-specific prerequisites
 fn validate_prerequisites(mode: &str) -> Result<(), String> {
-
-    if mode == "system" {
+    if should_preserve_system_proxy_state(mode) {
         crate::core::sysproxy::check_proxy_permissions()?;
         log::info!("System proxy permissions verified");
     }
@@ -34,8 +46,11 @@ async fn prepare_config(
     selected_node_id: &str,
     dns_config: Value,
     port_config: &Value,
+    clash_secret: &str,
 ) -> Result<std::path::PathBuf, String> {
-    let app_dir = app.path().app_config_dir()
+    let app_dir = app
+        .path()
+        .app_config_dir()
         .map_err(|_| "无法获取配置目录".to_string())?;
 
     if !app_dir.exists() {
@@ -48,18 +63,19 @@ async fn prepare_config(
     let all_nodes = crate::commands::subscription::get_nodes(app.clone(), node_state).await?;
 
     // Fetch user rules, rule subscriptions, and routing settings
-    let user_rules = crate::commands::rules::get_rules(app.clone())
-        .unwrap_or_else(|_| vec![]);
-    let rule_subs = crate::commands::rules::get_rule_subscriptions(app.clone())
-        .unwrap_or_else(|_| vec![]);
+    let user_rules = crate::commands::rules::get_rules(app.clone()).unwrap_or_else(|_| vec![]);
+    let rule_subs =
+        crate::commands::rules::get_rule_subscriptions(app.clone()).unwrap_or_else(|_| vec![]);
     let routing_settings = crate::commands::rules::get_routing_settings(app.clone())
-        .unwrap_or_else(|_| serde_json::json!({
-            "bypass_cn": true,
-            "bypass_lan": true,
-            "china_dns": true
-        }));
+        .unwrap_or_else(|_| {
+            serde_json::json!({
+                "bypass_cn": true,
+                "bypass_lan": true,
+                "china_dns": true
+            })
+        });
 
-    // Generate and write config
+    // Generate and write config (H-1: now generates selector outbound, H-2: includes secret)
     let full_config = generate_config(
         mode,
         all_nodes,
@@ -70,13 +86,14 @@ async fn prepare_config(
         port_config,
         routing_settings,
         &app_dir,
-    ).map_err(|e| format!("配置生成失败: {}", e))?;
+        clash_secret,
+    )
+    .map_err(|e| format!("配置生成失败: {}", e))?;
 
-    let config_str = serde_json::to_string_pretty(&full_config)
-        .map_err(|e| format!("无法序列化配置: {}", e))?;
+    let config_str =
+        serde_json::to_string_pretty(&full_config).map_err(|e| format!("无法序列化配置: {}", e))?;
 
-    fs::write(&config_path, config_str)
-        .map_err(|e| format!("无法写入配置文件: {}", e))?;
+    fs::write(&config_path, config_str).map_err(|e| format!("无法写入配置文件: {}", e))?;
 
     Ok(config_path)
 }
@@ -87,7 +104,10 @@ async fn wait_for_ready(mode: &str, port_config: &Value) -> Result<(), String> {
         return Ok(());
     }
 
-    let http_port = port_config.get("http").and_then(|v| v.as_u64()).unwrap_or(27890) as u16;
+    let http_port = port_config
+        .get("http")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(27890) as u16;
     let max_retries = 30;
     let mut retries = 0;
 
@@ -96,22 +116,31 @@ async fn wait_for_ready(mode: &str, port_config: &Value) -> Result<(), String> {
     while retries < max_retries {
         if std::net::TcpStream::connect_timeout(
             &format!("127.0.0.1:{}", http_port).parse().unwrap(),
-            std::time::Duration::from_secs(1)
-        ).is_ok() {
+            std::time::Duration::from_secs(1),
+        )
+        .is_ok()
+        {
             log::info!("代理服务已启动，端口 {} 可连接 ({}s)", http_port, retries);
             return Ok(());
         }
 
         retries += 1;
         if retries % 5 == 0 {
-            log::info!("仍在等待代理启动... (已等待 {}s / {}s)", retries, max_retries);
+            log::info!(
+                "仍在等待代理启动... (已等待 {}s / {}s)",
+                retries,
+                max_retries
+            );
         }
         if retries < max_retries {
             tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
         }
     }
 
-    let err_msg = format!("代理服务启动超时({}s)，端口 {} 不可连接", max_retries, http_port);
+    let err_msg = format!(
+        "代理服务启动超时({}s)，端口 {} 不可连接",
+        max_retries, http_port
+    );
     log::error!("{}", err_msg);
     Err(err_msg)
 }
@@ -119,9 +148,12 @@ async fn wait_for_ready(mode: &str, port_config: &Value) -> Result<(), String> {
 /// Step 7: Configure system proxy settings
 fn configure_system_proxy(mode: &str, port_config: &Value) -> Result<(), String> {
     // Enable system proxy for non-TUN, non-Direct modes
-    if mode == "system" || mode == "rule" || mode == "global" {
-        let http_port = port_config.get("http").and_then(|v| v.as_u64()).unwrap_or(27890) as u16;
-        
+    if should_preserve_system_proxy_state(mode) {
+        let http_port = port_config
+            .get("http")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(27890) as u16;
+
         let proxy_address = format!("http=127.0.0.1:{};https=127.0.0.1:{}", http_port, http_port);
         log::info!("正在为 {} 模式启用系统代理: {}", mode, proxy_address);
 
@@ -135,7 +167,7 @@ fn configure_system_proxy(mode: &str, port_config: &Value) -> Result<(), String>
                     Ok(false) => log::warn!("系统代理设置验证失败，但已尝试启用"),
                     Err(e) => log::error!("验证系统代理时出错: {}", e),
                 }
-            },
+            }
             Err(e) => {
                 log::error!("无法启用系统代理: {}", e);
                 return Err(format!("无法启用系统代理: {}", e));
@@ -154,6 +186,7 @@ fn configure_system_proxy(mode: &str, port_config: &Value) -> Result<(), String>
 // ────────────────────────────────────────────────────────────────────
 
 #[command]
+#[allow(clippy::too_many_arguments)]
 pub async fn start_proxy(
     app: AppHandle,
     mode: String,
@@ -174,18 +207,35 @@ pub async fn start_proxy(
         log::info!("Proxy lifecycle: {}", *lifecycle);
     }
 
+    // H-2: Generate a fresh Clash API secret for this session
+    let clash_secret = generate_clash_secret();
+    manager.set_clash_secret(clash_secret.clone()).await;
+    log::info!("Generated Clash API secret for this session");
+
     // A-2: Decomposed pipeline
     let result = async {
         // Step 0: validate
         validate_prerequisites(&mode)?;
-        
+
         // Step 1-3: prepare config and dependencies
-        log::info!("Preparing sing-box config (Build Verify: {})", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
-        let config_path = prepare_config(&app, &mode, node_state, &node_id, dns_config, &port_config).await?;
+        log::info!(
+            "Preparing sing-box config (Build Verify: {})",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+        );
+        let config_path = prepare_config(
+            &app,
+            &mode,
+            node_state,
+            &node_id,
+            dns_config,
+            &port_config,
+            &clash_secret,
+        )
+        .await?;
         log::info!("Config path: {:?}", config_path);
 
         // Step 4: save system proxy state
-        if mode == "system" {
+        if should_preserve_system_proxy_state(&mode) {
             let current_state = crate::core::sysproxy::save_proxy_state()?;
             let mut sys_state_guard = state.saved_sysproxy_state.lock().await;
             *sys_state_guard = Some(current_state);
@@ -207,14 +257,18 @@ pub async fn start_proxy(
 
         log::info!("已启动sing-box，配置文件: {}", config_path_str);
         Ok::<(), String>(())
-    }.await;
+    }
+    .await;
 
     // A-1: Transition lifecycle based on result
     {
         let mut lifecycle = state.lifecycle.lock().await;
         match &result {
             Ok(_) => {
-                *lifecycle = ProxyLifecycle::Running { mode: mode.clone(), pid: None };
+                *lifecycle = ProxyLifecycle::Running {
+                    mode: mode.clone(),
+                    pid: None,
+                };
                 log::info!("Proxy lifecycle: {}", *lifecycle);
                 // Update tray
                 let lang = state.language.lock().await.clone();
@@ -223,8 +277,10 @@ pub async fn start_proxy(
             Err(msg) => {
                 // Cleanup partial startup failures (zombies)
                 let _ = manager.stop().await;
-                
-                *lifecycle = ProxyLifecycle::Error { message: msg.clone() };
+
+                *lifecycle = ProxyLifecycle::Error {
+                    message: msg.clone(),
+                };
                 log::error!("Proxy lifecycle: {}", *lifecycle);
                 // Update tray
                 let lang = state.language.lock().await.clone();
@@ -240,7 +296,7 @@ pub async fn start_proxy(
 pub async fn stop_proxy(
     app: AppHandle,
     manager: State<'_, SingBoxManager>,
-    state: State<'_, AppState>
+    state: State<'_, AppState>,
 ) -> Result<(), String> {
     // A-1: Transition lifecycle → Stopping
     {
@@ -255,7 +311,7 @@ pub async fn stop_proxy(
     // I-2: Restore original proxy state OR disable — never both
     let mut sys_state_guard = state.saved_sysproxy_state.lock().await;
     let saved_state = sys_state_guard.take();
-    
+
     if saved_state.is_some() {
         match crate::core::sysproxy::restore_proxy_state(saved_state) {
             Ok(_) => log::info!("已恢复原始系统代理设置"),
@@ -287,6 +343,7 @@ pub async fn stop_proxy(
 }
 
 #[command]
+#[allow(clippy::too_many_arguments)]
 pub async fn restart_proxy(
     app: AppHandle,
     mode: String,
@@ -298,13 +355,13 @@ pub async fn restart_proxy(
     node_state: State<'_, NodeState>,
 ) -> Result<(), String> {
     log::info!("正在重启代理服务...");
-    
+
     // 1. Stop existing proxy first (don't worry about errors if already stopped)
     let _ = stop_proxy(app.clone(), manager.clone(), state.clone()).await;
-    
+
     // 2. Small delay to ensure resources are freed
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    
+
     // 3. Start proxy with new configuration
     start_proxy(
         app,
@@ -314,8 +371,9 @@ pub async fn restart_proxy(
         port_config,
         manager,
         state,
-        node_state
-    ).await
+        node_state,
+    )
+    .await
 }
 
 #[command]
@@ -324,8 +382,12 @@ pub async fn update_proxy_settings(
     global_proxy: bool,
     manager: State<'_, SingBoxManager>,
 ) -> Result<(), String> {
-    log::info!("Updating proxy settings via hot-reload: node={}, global={}", node_id, global_proxy);
-    
+    log::info!(
+        "Updating proxy settings via hot-reload: node={}, global={}",
+        node_id,
+        global_proxy
+    );
+
     // 1. Update mode (Rule is standard filter mode, Global is proxy-all)
     let mode = if global_proxy { "Global" } else { "Rule" };
     if let Err(e) = manager.update_clash_mode(mode).await {
@@ -333,10 +395,15 @@ pub async fn update_proxy_settings(
         return Err(e);
     }
 
-    // 2. Update selected node
+    // 2. H-1: Update selected node — use "node-{id}" tag format matching config_gen
     if !node_id.is_empty() {
-        if let Err(e) = manager.update_clash_proxy(&node_id).await {
-            log::error!("Failed to update clash proxy via API (node={}): {}", node_id, e);
+        let node_tag = format!("node-{}", node_id);
+        if let Err(e) = manager.update_clash_proxy(&node_tag).await {
+            log::error!(
+                "Failed to update clash proxy via API (node_tag={}): {}",
+                node_tag,
+                e
+            );
             return Err(format!("无法切换节点: {}", e));
         }
     }
@@ -354,16 +421,21 @@ pub async fn test_node_latency(node_id: String, server: String, port: u16) -> Re
     let start = std::time::Instant::now();
 
     // We add a total timeout of 3 seconds for the test
-    match tokio::time::timeout(std::time::Duration::from_secs(3), tokio::net::TcpStream::connect(&addr)).await {
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        tokio::net::TcpStream::connect(&addr),
+    )
+    .await
+    {
         Ok(Ok(_stream)) => {
             let elapsed = start.elapsed().as_millis();
             log::info!("节点延迟测试成功: {}ms", elapsed);
             Ok(elapsed as u16)
-        },
+        }
         Ok(Err(e)) => {
             log::error!("连接被拒绝: {}", e);
             Err(format!("连接被拒绝: {}", e))
-        },
+        }
         Err(_) => {
             log::error!("连接超时");
             Err("连接超时".to_string())
@@ -379,8 +451,15 @@ fn get_state_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 #[command]
-pub fn save_proxy_state(app: AppHandle, node_id: String, mode: String, global_proxy: bool) -> Result<(), String> {
-    let app_dir = app.path().app_config_dir()
+pub fn save_proxy_state(
+    app: AppHandle,
+    node_id: String,
+    mode: String,
+    global_proxy: bool,
+) -> Result<(), String> {
+    let app_dir = app
+        .path()
+        .app_config_dir()
         .map_err(|_| "无法获取配置目录".to_string())?;
 
     if !app_dir.exists() {
@@ -388,16 +467,21 @@ pub fn save_proxy_state(app: AppHandle, node_id: String, mode: String, global_pr
     }
 
     let path = get_state_path(&app)?;
-    let state = serde_json::json!({ 
-        "active_node_id": node_id, 
-        "mode": mode, 
+    let state = serde_json::json!({
+        "active_node_id": node_id,
+        "mode": mode,
         "global_proxy": global_proxy,
         "timestamp": chrono::Utc::now().to_rfc3339()
     });
     let content = serde_json::to_string(&state).map_err(|e| e.to_string())?;
     fs::write(path, content).map_err(|e| e.to_string())?;
 
-    log::info!("已保存代理状态: 节点={}, 模式={}, 全局代理={}", node_id, mode, global_proxy);
+    log::info!(
+        "已保存代理状态: 节点={}, 模式={}, 全局代理={}",
+        node_id,
+        mode,
+        global_proxy
+    );
     Ok(())
 }
 
@@ -405,10 +489,10 @@ pub fn save_proxy_state(app: AppHandle, node_id: String, mode: String, global_pr
 pub fn get_proxy_state(app: AppHandle) -> Result<Value, String> {
     let path = get_state_path(&app)?;
     if !path.exists() {
-        return Ok(serde_json::json!({ 
-            "active_node_id": "", 
-            "mode": "rule", 
-            "global_proxy": false 
+        return Ok(serde_json::json!({
+            "active_node_id": "",
+            "mode": "rule",
+            "global_proxy": false
         }));
     }
     let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -418,23 +502,24 @@ pub fn get_proxy_state(app: AppHandle) -> Result<Value, String> {
 
 /// 检查代理服务健康状态 (I-1: accept port from frontend)
 #[command]
-pub async fn check_proxy_health(manager: State<'_, SingBoxManager>, port: Option<u16>) -> Result<Value, String> {
+pub async fn check_proxy_health(
+    manager: State<'_, SingBoxManager>,
+    port: Option<u16>,
+) -> Result<Value, String> {
     let http_port = port.unwrap_or(27890);
-    
+
     match manager.check_health(http_port).await {
-        Ok(true) => {
-            Ok(serde_json::json!({
-                "healthy": true,
-                "message": "代理服务运行正常"
-            }))
-        },
+        Ok(true) => Ok(serde_json::json!({
+            "healthy": true,
+            "message": "代理服务运行正常"
+        })),
         Ok(false) => {
             log::warn!("代理服务健康检查失败 (port={})", http_port);
             Ok(serde_json::json!({
                 "healthy": false,
                 "message": "代理服务可能未正常运行"
             }))
-        },
+        }
         Err(e) => {
             log::error!("代理服务健康检查出错: {}", e);
             Ok(serde_json::json!({
@@ -444,7 +529,6 @@ pub async fn check_proxy_health(manager: State<'_, SingBoxManager>, port: Option
         }
     }
 }
-
 
 #[command]
 pub fn get_app_config() -> Result<Value, String> {
@@ -457,4 +541,39 @@ pub fn get_app_config() -> Result<Value, String> {
         "tun_ipv4": "198.18.0.1/15",
         "tun_ipv6": "fdfe:dcba:9876::1/126"
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_system_proxy_state_for_every_mode_that_enables_it() {
+        for mode in ["system", "rule", "global"] {
+            assert!(
+                should_preserve_system_proxy_state(mode),
+                "{mode} changes system proxy"
+            );
+        }
+
+        for mode in ["off", "tun", "direct"] {
+            assert!(
+                !should_preserve_system_proxy_state(mode),
+                "{mode} should not save system proxy state"
+            );
+        }
+    }
+
+    #[test]
+    fn clash_secret_is_high_entropy_shape() {
+        let first = generate_clash_secret();
+        let second = generate_clash_secret();
+
+        assert_ne!(first, second);
+        assert!(
+            first.len() >= 32,
+            "secret should have at least 128 bits encoded"
+        );
+        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+    }
 }

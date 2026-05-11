@@ -1,26 +1,58 @@
 use serde_json::{json, Value};
 
+fn normalize_dns_server(server_type: Option<&str>, server: &str) -> String {
+    let Some(server_type) = server_type else {
+        return server.to_string();
+    };
+
+    let scheme = format!("{}://", server_type);
+    if let Some(stripped) = server.strip_prefix(&scheme) {
+        return stripped.trim_end_matches('/').to_string();
+    }
+
+    server.to_string()
+}
+
 /// Generates the full sing-box config.json based on all available nodes, selected node, mode, and routing settings
+#[allow(clippy::too_many_arguments)]
 pub fn generate_config(
-    proxy_mode: &str, // "system", "tun", "rule", "global"
-    all_nodes: Vec<Value>, // all available nodes
+    proxy_mode: &str,       // "system", "tun", "rule", "global"
+    all_nodes: Vec<Value>,  // all available nodes
     selected_node_id: &str, // the currently selected node ID
-    user_rules: Vec<Value>, 
+    user_rules: Vec<Value>,
     rule_subs: Vec<Value>,
-    dns_config: Value, 
+    dns_config: Value,
     port_config: &Value,
     routing_settings: Value,
     app_data_path: &std::path::Path,
+    clash_secret: &str, // H-2: Clash API authentication secret
 ) -> Result<Value, String> {
     // Extract routing settings with defaults
-    let bypass_cn = routing_settings.get("bypass_cn").and_then(|v| v.as_bool()).unwrap_or(true);
-    let bypass_lan = routing_settings.get("bypass_lan").and_then(|v| v.as_bool()).unwrap_or(true);
-    let china_dns = routing_settings.get("china_dns").and_then(|v| v.as_bool()).unwrap_or(true);
+    let bypass_cn = routing_settings
+        .get("bypass_cn")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let bypass_lan = routing_settings
+        .get("bypass_lan")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let china_dns = routing_settings
+        .get("china_dns")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
 
     // 1. Port Logic
-    let http_port = port_config.get("http").and_then(|v| v.as_u64()).map(|v| v as u16).unwrap_or(27890);
-    let socks_port = port_config.get("socks").and_then(|v| v.as_u64()).map(|v| v as u16).unwrap_or(27891);
-    
+    let http_port = port_config
+        .get("http")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as u16)
+        .unwrap_or(27890);
+    let socks_port = port_config
+        .get("socks")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as u16)
+        .unwrap_or(27891);
+
     let mut inbounds = vec![
         json!({
             "type": "http",
@@ -37,9 +69,18 @@ pub fn generate_config(
     ];
 
     if proxy_mode == "tun" {
-        let tun_ipv4 = port_config.get("tun_ipv4").and_then(|v| v.as_str()).unwrap_or("198.18.0.1/15");
-        let tun_ipv6 = port_config.get("tun_ipv6").and_then(|v| v.as_str()).unwrap_or("fdfe:dcba:9876::1/126");
-        let tun_mtu = port_config.get("tun_mtu").and_then(|v| v.as_u64()).unwrap_or(9000);
+        let tun_ipv4 = port_config
+            .get("tun_ipv4")
+            .and_then(|v| v.as_str())
+            .unwrap_or("198.18.0.1/15");
+        let tun_ipv6 = port_config
+            .get("tun_ipv6")
+            .and_then(|v| v.as_str())
+            .unwrap_or("fdfe:dcba:9876::1/126");
+        let tun_mtu = port_config
+            .get("tun_mtu")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(9000);
 
         let interface_name = if cfg!(target_os = "macos") {
             "utun233"
@@ -59,39 +100,72 @@ pub fn generate_config(
         }));
     }
 
-    // 2. Outbounds Logic
+    // 2. Outbounds Logic — H-1: Generate selector with ALL nodes as individual outbounds
     let mut outbounds = Vec::new();
     let mut proxy_servers = Vec::new();
+    let mut node_tags: Vec<String> = Vec::new();
 
-    // proxy outbound (the selected one)
-    let mut proxy_outbound = json!({ "tag": "proxy" });
-    let selected_node = all_nodes.iter().find(|n| n["id"].as_str() == Some(selected_node_id));
-    
-    if let Some(node) = selected_node {
+    // Generate individual outbounds for ALL available nodes
+    for node in &all_nodes {
+        let node_id = match node["id"].as_str() {
+            Some(id) if !id.is_empty() => id,
+            _ => continue,
+        };
+
+        let node_tag = format!("node-{}", node_id);
+        let mut node_outbound = json!({ "tag": node_tag });
+
         if let Some(node_json) = node.as_object() {
             for (k, v) in node_json {
                 if k == "config" {
                     if let Some(config_obj) = v.as_object() {
                         for (ck, cv) in config_obj {
-                            proxy_outbound[ck] = cv.clone();
+                            node_outbound[ck] = cv.clone();
                         }
                     }
                 } else if k != "id" && k != "name" && k != "sub_tag" && k != "tag" {
-                    proxy_outbound[k] = v.clone();
+                    node_outbound[k] = v.clone();
                 }
             }
         }
-        // Force the tag to be "proxy" to match our routing rules
-        proxy_outbound["tag"] = json!("proxy");
+        // Force the tag to our unique format (overwrite any tag from config)
+        node_outbound["tag"] = json!(node_tag);
 
-        if let Some(server) = node["server"].as_str() {
+        // Collect server addresses for DNS bypass (avoid bootstrap loops)
+        if let Some(server) = node.get("config").and_then(|c| c["server"].as_str()) {
+            proxy_servers.push(server.to_string());
+        } else if let Some(server) = node["server"].as_str() {
             proxy_servers.push(server.to_string());
         }
-    } else {
-        proxy_outbound = json!({ "type": "direct", "tag": "proxy" });
+
+        outbounds.push(node_outbound);
+        node_tags.push(node_tag);
     }
-    
-    outbounds.push(proxy_outbound);
+
+    // Build the selector outbound (tag="proxy") that references all node outbounds
+    let selected_tag = format!("node-{}", selected_node_id);
+    let default_tag = if node_tags.contains(&selected_tag) {
+        selected_tag
+    } else if !node_tags.is_empty() {
+        node_tags[0].clone()
+    } else {
+        "direct".to_string()
+    };
+
+    let mut selector_outbounds = node_tags.clone();
+    selector_outbounds.push("direct".to_string()); // always allow "direct" as fallback
+
+    // Insert selector at the beginning (conventional ordering)
+    outbounds.insert(
+        0,
+        json!({
+            "type": "selector",
+            "tag": "proxy",
+            "outbounds": selector_outbounds,
+            "default": default_tag
+        }),
+    );
+
     outbounds.push(json!({ "type": "direct", "tag": "direct" }));
     outbounds.push(json!({ "type": "block", "tag": "block" }));
 
@@ -115,29 +189,34 @@ pub fn generate_config(
                     obj.remove("address");
                 }
             }
+            if let Some(server) = s_updated.get("server").and_then(|v| v.as_str()) {
+                let server_type = s_updated.get("type").and_then(|v| v.as_str());
+                s_updated["server"] = json!(normalize_dns_server(server_type, server));
+            }
             dns_servers.push(s_updated);
         }
     }
 
     let mut dns_rules = vec![
         // Bootstrap: Ensure we can resolve rule providers without Geo databases
-        json!({ 
+        json!({
             "domain": [
-                "github.com", 
-                "githubusercontent.com", 
+                "github.com",
+                "githubusercontent.com",
                 "raw.githubusercontent.com",
                 "github-releases.githubusercontent.com"
-            ], 
-            "server": "cn-dns" 
+            ],
+            "server": "cn-dns"
         }),
         json!({ "clash_mode": "Direct", "server": "cn-dns" }),
-        json!({ "clash_mode": "Global", "server": "global-dns" })
+        json!({ "clash_mode": "Global", "server": "global-dns" }),
     ];
 
-    // Added domain bypass for selected node servers to avoid bootstrap loops
-    if !proxy_servers.is_empty() {
-        let mut domains: Vec<String> = proxy_servers.into_iter()
-            .filter(|s| !s.parse::<std::net::IpAddr>().is_ok())
+    // Domain bypass for ALL node servers to avoid bootstrap loops
+    {
+        let mut domains: Vec<String> = proxy_servers
+            .into_iter()
+            .filter(|s| s.parse::<std::net::IpAddr>().is_err())
             .collect();
         domains.sort();
         domains.dedup();
@@ -160,7 +239,9 @@ pub fn generate_config(
     let mut available_rule_set_tags = vec![];
 
     // High Priority Actions (Sniffing & DNS Hijacking)
-    routing_rules.push(json!({ "action": "sniff", "sniffer": ["http", "tls", "quic", "dns"], "timeout": "300ms" }));
+    routing_rules.push(
+        json!({ "action": "sniff", "sniffer": ["http", "tls", "quic", "dns"], "timeout": "300ms" }),
+    );
     routing_rules.push(json!({ "protocol": "dns", "action": "hijack-dns" }));
 
     // Clash Mode Rules
@@ -178,13 +259,13 @@ pub fn generate_config(
     let cache_dir = app_data_path.join("rule_cache");
     let geosite_path = cache_dir.join("geosite-cn.srs");
     let geoip_path = cache_dir.join("geoip-cn.srs");
-    
+
     let geosite_exists = geosite_path.exists();
     let geoip_exists = geoip_path.exists();
 
     // 1. Static Bootstrap Bypass (If SRS files are missing)
     if !geosite_exists || !geoip_exists {
-        routing_rules.push(json!({ 
+        routing_rules.push(json!({
             "domain_suffix": [".cn", ".baidu.com", ".aliyun.com", ".alipay.com", ".qq.com", ".jd.com"], 
             "outbound": "direct" 
         }));
@@ -193,7 +274,9 @@ pub fn generate_config(
     // 2. Rule Subscriptions
     for sub in rule_subs {
         let tag = sub["tag"].as_str().unwrap_or("remote-rules");
-        if !sub["enabled"].as_bool().unwrap_or(true) { continue; }
+        if !sub["enabled"].as_bool().unwrap_or(true) {
+            continue;
+        }
 
         let cache_file = cache_dir.join(format!("{}.srs", tag));
         if cache_file.exists() {
@@ -204,7 +287,7 @@ pub fn generate_config(
                 "path": cache_file.to_string_lossy()
             }));
             available_rule_set_tags.push(tag.to_string());
-            
+
             let action = match sub["policy"].as_str().unwrap_or("proxy") {
                 "reject" => "block",
                 p => p,
@@ -255,17 +338,29 @@ pub fn generate_config(
             routing_rules.push(json!({ "outbound": target_action }));
         } else {
             match r_type {
-                "domain_suffix" => routing_rules.push(json!({"domain_suffix": [r_match], "outbound": target_action})),
-                "domain_keyword" => routing_rules.push(json!({"domain_keyword": [r_match], "outbound": target_action})),
+                "domain_suffix" => routing_rules
+                    .push(json!({"domain_suffix": [r_match], "outbound": target_action})),
+                "domain_keyword" => routing_rules
+                    .push(json!({"domain_keyword": [r_match], "outbound": target_action})),
                 "geosite" => {
-                    let tag = if r_match == "cn" { "geosite-cn".to_string() } else { r_match.to_string() };
+                    let tag = if r_match == "cn" {
+                        "geosite-cn".to_string()
+                    } else {
+                        r_match.to_string()
+                    };
                     routing_rules.push(json!({"rule_set": [tag], "outbound": target_action}));
-                },
+                }
                 "geoip" => {
-                    let tag = if r_match == "cn" { "geoip-cn".to_string() } else { r_match.to_string() };
+                    let tag = if r_match == "cn" {
+                        "geoip-cn".to_string()
+                    } else {
+                        r_match.to_string()
+                    };
                     routing_rules.push(json!({"rule_set": [tag], "outbound": target_action}));
-                },
-                "ip_cidr" => routing_rules.push(json!({"ip_cidr": [r_match], "outbound": target_action})),
+                }
+                "ip_cidr" => {
+                    routing_rules.push(json!({"ip_cidr": [r_match], "outbound": target_action}))
+                }
                 _ => {}
             }
         }
@@ -308,11 +403,43 @@ pub fn generate_config(
             },
             "clash_api": {
                 "external_controller": "127.0.0.1:9090",
-                "access_control_allow_origin": ["*"],
-                "access_control_allow_private_network": true
+                "secret": clash_secret,
+                "access_control_allow_origin": ["http://tauri.localhost"],
+                "access_control_allow_private_network": false
             }
         }
     });
 
     Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_scheme_from_tls_dns_server_values() {
+        let config = generate_config(
+            "rule",
+            vec![],
+            "",
+            vec![],
+            vec![],
+            json!([{ "tag": "user-remote-dns", "type": "tls", "server": "tls://8.8.8.8" }]),
+            &json!({ "http": 2081, "socks": 2080 }),
+            json!({ "bypass_cn": true, "bypass_lan": true, "china_dns": true }),
+            std::path::Path::new("."),
+            "secret",
+        )
+        .expect("config should generate");
+
+        let servers = config["dns"]["servers"].as_array().expect("dns servers");
+        let remote = servers
+            .iter()
+            .find(|server| server["tag"] == "user-remote-dns")
+            .expect("user remote dns server");
+
+        assert_eq!(remote["type"], "tls");
+        assert_eq!(remote["server"], "8.8.8.8");
+    }
 }
