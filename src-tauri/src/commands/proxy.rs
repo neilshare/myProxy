@@ -307,6 +307,7 @@ pub async fn stop_proxy(
 
     // Stop sing-box first
     manager.stop().await?;
+    SingBoxManager::remove_pid_file(&app);
 
     // I-2: Restore original proxy state OR disable — never both
     let mut sys_state_guard = state.saved_sysproxy_state.lock().await;

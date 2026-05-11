@@ -23,6 +23,7 @@ pub fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>
                         if let Some(mgr) = h.try_state::<crate::core::singbox::SingBoxManager>() {
                             let _ = mgr.stop().await;
                         }
+                        crate::core::singbox::SingBoxManager::remove_pid_file(&h);
                         let _ = crate::core::sysproxy::disable_system_proxy();
                     });
                     handle.exit(0);

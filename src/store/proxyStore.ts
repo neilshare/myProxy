@@ -300,7 +300,10 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
         }
 
         try {
-            const result = await invoke<ProxyHealthResult>('check_proxy_health');
+            const { mixedPort } = useSettingsStore.getState();
+            const result = await invoke<ProxyHealthResult>('check_proxy_health', {
+                port: mixedPort || 27890,
+            });
             const nowHealthy = result.healthy;
             
             // R-6: Only log on status change to avoid flooding

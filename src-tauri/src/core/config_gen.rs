@@ -13,6 +13,42 @@ fn normalize_dns_server(server_type: Option<&str>, server: &str) -> String {
     server.to_string()
 }
 
+fn is_remote_dns_server(server: &Value) -> bool {
+    matches!(
+        server.get("type").and_then(|v| v.as_str()),
+        Some("tls" | "https" | "h3" | "quic" | "tcp")
+    )
+}
+
+fn node_proxy_type(node: &Value) -> Option<&str> {
+    node.get("config")
+        .and_then(|config| config.get("type"))
+        .and_then(|value| value.as_str())
+        .or_else(|| node.get("type").and_then(|value| value.as_str()))
+}
+
+fn is_dialer_node(node: &Value) -> bool {
+    matches!(
+        node_proxy_type(node),
+        Some(
+            "shadowsocks"
+                | "ss"
+                | "vmess"
+                | "vless"
+                | "trojan"
+                | "anytls"
+                | "hysteria2"
+                | "hy2"
+                | "tuic"
+        )
+    ) && node
+        .get("config")
+        .and_then(|config| config.get("server"))
+        .and_then(|value| value.as_str())
+        .or_else(|| node.get("server").and_then(|value| value.as_str()))
+        .is_some()
+}
+
 /// Generates the full sing-box config.json based on all available nodes, selected node, mode, and routing settings
 #[allow(clippy::too_many_arguments)]
 pub fn generate_config(
@@ -107,6 +143,10 @@ pub fn generate_config(
 
     // Generate individual outbounds for ALL available nodes
     for node in &all_nodes {
+        if !is_dialer_node(node) {
+            continue;
+        }
+
         let node_id = match node["id"].as_str() {
             Some(id) if !id.is_empty() => id,
             _ => continue,
@@ -172,7 +212,7 @@ pub fn generate_config(
     // 3. DNS Logic
     let mut dns_servers = vec![
         json!({ "type": "udp", "tag": "cn-dns", "server": "223.5.5.5" }),
-        json!({ "type": "udp", "tag": "global-dns", "server": "8.8.8.8" }),
+        json!({ "type": "tls", "tag": "global-dns", "server": "8.8.8.8", "detour": "proxy" }),
     ];
 
     if let Some(user_dns) = dns_config.as_array() {
@@ -192,6 +232,9 @@ pub fn generate_config(
             if let Some(server) = s_updated.get("server").and_then(|v| v.as_str()) {
                 let server_type = s_updated.get("type").and_then(|v| v.as_str());
                 s_updated["server"] = json!(normalize_dns_server(server_type, server));
+            }
+            if is_remote_dns_server(&s_updated) && s_updated.get("detour").is_none() {
+                s_updated["detour"] = json!("proxy");
             }
             dns_servers.push(s_updated);
         }
@@ -441,5 +484,101 @@ mod tests {
 
         assert_eq!(remote["type"], "tls");
         assert_eq!(remote["server"], "8.8.8.8");
+    }
+
+    #[test]
+    fn remote_dns_servers_detour_through_proxy() {
+        let config = generate_config(
+            "tun",
+            vec![],
+            "",
+            vec![],
+            vec![],
+            json!([{ "tag": "user-remote-dns", "type": "tls", "server": "8.8.8.8" }]),
+            &json!({ "http": 2081, "socks": 2080 }),
+            json!({ "bypass_cn": true, "bypass_lan": true, "china_dns": true }),
+            std::path::Path::new("."),
+            "secret",
+        )
+        .expect("config should generate");
+
+        let servers = config["dns"]["servers"].as_array().expect("dns servers");
+        let global = servers
+            .iter()
+            .find(|server| server["tag"] == "global-dns")
+            .expect("global dns server");
+        let user_remote = servers
+            .iter()
+            .find(|server| server["tag"] == "user-remote-dns")
+            .expect("user remote dns server");
+
+        assert_eq!(global["detour"], "proxy");
+        assert_eq!(user_remote["detour"], "proxy");
+    }
+
+    #[test]
+    fn skips_imported_clash_policy_groups_when_generating_node_outbounds() {
+        let config = generate_config(
+            "tun",
+            vec![
+                json!({
+                    "id": "real-node",
+                    "name": "real",
+                    "type": "vmess",
+                    "config": {
+                        "type": "vmess",
+                        "tag": "real",
+                        "server": "example.com",
+                        "server_port": 443,
+                        "uuid": "00000000-0000-0000-0000-000000000000",
+                        "security": "auto"
+                    }
+                }),
+                json!({
+                    "id": "group",
+                    "name": "自动选择",
+                    "type": "urltest",
+                    "config": {
+                        "type": "urltest",
+                        "tag": "自动选择"
+                    }
+                }),
+                json!({
+                    "id": "direct-node",
+                    "name": "direct",
+                    "type": "direct",
+                    "config": {
+                        "type": "direct",
+                        "tag": "direct"
+                    }
+                }),
+            ],
+            "real-node",
+            vec![],
+            vec![],
+            json!([]),
+            &json!({ "http": 2081, "socks": 2080 }),
+            json!({ "bypass_cn": true, "bypass_lan": true, "china_dns": true }),
+            std::path::Path::new("."),
+            "secret",
+        )
+        .expect("config should generate");
+
+        let outbounds = config["outbounds"].as_array().expect("outbounds");
+        assert!(outbounds
+            .iter()
+            .any(|outbound| outbound["tag"] == "node-real-node"));
+        assert!(!outbounds
+            .iter()
+            .any(|outbound| outbound["tag"] == "node-group"));
+        assert!(!outbounds
+            .iter()
+            .any(|outbound| outbound["tag"] == "node-direct-node"));
+
+        let selector = outbounds
+            .iter()
+            .find(|outbound| outbound["tag"] == "proxy")
+            .expect("proxy selector");
+        assert_eq!(selector["outbounds"], json!(["node-real-node", "direct"]));
     }
 }

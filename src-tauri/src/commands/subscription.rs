@@ -29,6 +29,29 @@ fn save_nodes_to_disk(app: &AppHandle, nodes: &Vec<Value>) -> Result<(), String>
     Ok(())
 }
 
+fn is_importable_node(node: &Value) -> bool {
+    let node_type = node
+        .get("config")
+        .and_then(|config| config.get("type"))
+        .and_then(|value| value.as_str())
+        .or_else(|| node.get("type").and_then(|value| value.as_str()))
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    !matches!(
+        node_type.as_str(),
+        "selector"
+            | "urltest"
+            | "fallback"
+            | "load-balance"
+            | "relay"
+            | "direct"
+            | "block"
+            | "reject"
+    )
+}
+
 #[command]
 pub async fn add_subscription(
     app: AppHandle,
@@ -43,7 +66,10 @@ pub async fn add_subscription(
         url.clone()
     };
 
-    let nodes = crate::core::subscription::parse_subscription(&content);
+    let nodes: Vec<Value> = crate::core::subscription::parse_subscription(&content)
+        .into_iter()
+        .filter(is_importable_node)
+        .collect();
 
     if nodes.is_empty() {
         return Err("No valid nodes found in the provided link/content".to_string());
@@ -71,7 +97,10 @@ pub async fn get_nodes(
             if path.exists() {
                 if let Ok(content) = fs::read_to_string(path) {
                     if let Ok(p_nodes) = serde_json::from_str::<Vec<Value>>(&content) {
-                        *nodes = p_nodes;
+                        let sanitized_nodes: Vec<Value> =
+                            p_nodes.into_iter().filter(is_importable_node).collect();
+                        *nodes = sanitized_nodes;
+                        let _ = save_nodes_to_disk(&app, &nodes);
                     }
                 }
             }

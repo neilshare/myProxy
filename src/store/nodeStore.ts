@@ -17,6 +17,10 @@ export interface Node {
     };
 }
 
+function maskSubscriptionUrl(url: string) {
+    return url.replace(/([?&](?:token|password|passwd|key|secret)=)[^&]+/gi, '$1******');
+}
+
 interface NodeState {
     nodes: Node[];
     groups: string[];
@@ -95,7 +99,7 @@ export const useNodeStore = create<NodeState>((set, get) => ({
 
     addSubscription: async (url) => {
         const logStore = useLogStore.getState();
-        logStore.addOperationLog('正在添加订阅...', `URL: ${url}`);
+        logStore.addOperationLog('正在添加订阅...', `URL: ${maskSubscriptionUrl(url)}`);
 
         try {
             await invoke('add_subscription', { url });

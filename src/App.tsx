@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { HashRouter, Routes, Route } from 'react-router-dom';
 import { AppLayout } from './components/Layout/AppLayout';
 import { useSettingsStore } from './store/settingsStore';
@@ -6,13 +6,17 @@ import { useProxyStore } from './store/proxyStore';
 import { useNodeStore } from './store/nodeStore';
 import { useRuleStore } from './store/ruleStore';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-
 import Dashboard from './pages/Dashboard';
-import Proxies from './pages/Proxies';
-import Rules from './pages/Rules';
-import Logs from './pages/Logs';
-import Traffic from './pages/Traffic';
-import Settings from './pages/Settings';
+
+const Proxies = lazy(() => import('./pages/Proxies'));
+const Rules = lazy(() => import('./pages/Rules'));
+const Logs = lazy(() => import('./pages/Logs'));
+const Traffic = lazy(() => import('./pages/Traffic'));
+const Settings = lazy(() => import('./pages/Settings'));
+
+function RouteLoading() {
+  return <div className="page-loading" aria-busy="true" />;
+}
 
 export default function App() {
   const theme = useSettingsStore(s => s.theme);
@@ -22,9 +26,11 @@ export default function App() {
 
   useEffect(() => {
     const initData = async () => {
-      await fetchProxyState();
-      await fetchNodes();
-      await fetchRules();
+      await Promise.all([
+        fetchProxyState(),
+        fetchNodes(),
+        fetchRules(),
+      ]);
     };
     initData();
   }, [fetchProxyState, fetchNodes, fetchRules]);
@@ -58,11 +64,11 @@ export default function App() {
       <Routes>
         <Route path="/" element={<AppLayout />}>
           <Route index element={<Dashboard />} />
-          <Route path="proxies" element={<Proxies />} />
-          <Route path="rules" element={<Rules />} />
-          <Route path="logs" element={<Logs />} />
-          <Route path="traffic" element={<Traffic />} />
-          <Route path="settings" element={<Settings />} />
+          <Route path="proxies" element={<Suspense fallback={<RouteLoading />}><Proxies /></Suspense>} />
+          <Route path="rules" element={<Suspense fallback={<RouteLoading />}><Rules /></Suspense>} />
+          <Route path="logs" element={<Suspense fallback={<RouteLoading />}><Logs /></Suspense>} />
+          <Route path="traffic" element={<Suspense fallback={<RouteLoading />}><Traffic /></Suspense>} />
+          <Route path="settings" element={<Suspense fallback={<RouteLoading />}><Settings /></Suspense>} />
         </Route>
       </Routes>
     </HashRouter>

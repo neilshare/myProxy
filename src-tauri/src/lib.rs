@@ -33,6 +33,7 @@ pub fn run() {
             )?;
 
             tray::setup_tray(app)?;
+            core::singbox::SingBoxManager::cleanup_stale_pid_file(app.handle());
 
             // Sync tray with saved state
             let handle = app.handle().clone();
@@ -102,6 +103,7 @@ pub fn run() {
                     if let Some(mgr) = h.try_state::<core::singbox::SingBoxManager>() {
                         let _ = mgr.stop().await;
                     }
+                    core::singbox::SingBoxManager::remove_pid_file(&h);
                 });
 
                 // 3. Disable/Restore system proxy

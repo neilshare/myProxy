@@ -1,6 +1,7 @@
 use reqwest::StatusCode;
 use serde_json::json;
 use std::io::SeekFrom;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
@@ -11,6 +12,35 @@ use tokio::sync::Mutex;
 use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn pid_file_path(app_config_dir: &Path) -> PathBuf {
+    app_config_dir.join("sing-box.pid")
+}
+
+fn terminate_process_by_pid(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        unsafe {
+            use windows_sys::Win32::Foundation::{CloseHandle, FALSE};
+            use windows_sys::Win32::System::Threading::{
+                OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+            };
+
+            let handle = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+            if handle != 0 {
+                let _ = TerminateProcess(handle, 1);
+                CloseHandle(handle);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .output();
+    }
+}
 
 fn is_successful_clash_status(status: StatusCode) -> bool {
     status.is_success()
@@ -75,6 +105,37 @@ impl SingBoxManager {
     /// H-2: Get the current Clash API secret
     pub async fn get_clash_secret(&self) -> String {
         self.clash_secret.lock().await.clone()
+    }
+
+    pub fn cleanup_stale_pid_file(app: &AppHandle) {
+        let Ok(app_config_dir) = app.path().app_config_dir() else {
+            return;
+        };
+        let path = pid_file_path(&app_config_dir);
+        let Ok(pid_text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(pid) = pid_text.trim().parse::<u32>() else {
+            let _ = std::fs::remove_file(&path);
+            return;
+        };
+
+        log::warn!("Cleaning stale sing-box process from pid file: {}", pid);
+        terminate_process_by_pid(pid);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn write_pid_file(app: &AppHandle, pid: u32) {
+        if let Ok(app_config_dir) = app.path().app_config_dir() {
+            let _ = std::fs::create_dir_all(&app_config_dir);
+            let _ = std::fs::write(pid_file_path(&app_config_dir), pid.to_string());
+        }
+    }
+
+    pub fn remove_pid_file(app: &AppHandle) {
+        if let Ok(app_config_dir) = app.path().app_config_dir() {
+            let _ = std::fs::remove_file(pid_file_path(&app_config_dir));
+        }
     }
 
     /// Resolve the sing-box sidecar binary path (platform-aware)
@@ -200,6 +261,7 @@ impl SingBoxManager {
     ) -> Result<(), String> {
         // 0. Ensure no older instances are running (cleanup zombies)
         let _ = self.stop().await;
+        Self::cleanup_stale_pid_file(app);
         // Small delay to release port handles
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
@@ -300,6 +362,7 @@ impl SingBoxManager {
                     *process_guard = Some(h);
                     let mut pid_guard = self.elevated_pid.lock().await;
                     *pid_guard = Some(p);
+                    Self::write_pid_file(app, p);
                     log_append(&format!(
                         "Elevated process started successfully. PID: {}",
                         p
@@ -396,6 +459,8 @@ impl SingBoxManager {
                 log_append(&err_msg);
                 err_msg
             })?;
+            #[cfg(target_os = "windows")]
+            Self::write_pid_file(app, child.pid());
             *child_guard = Some(child);
             log_append("Sidecar process spawned successfully.");
         }
@@ -569,6 +634,12 @@ impl SingBoxManager {
                     windows_sys::Win32::System::Threading::TerminateProcess(handle.0, 1);
                     windows_sys::Win32::Foundation::CloseHandle(handle.0);
                 }
+            }
+
+            let pid_guard = self.elevated_pid.lock().await;
+            if let Some(pid) = *pid_guard {
+                log::info!("Terminating elevated process via saved PID: {}", pid);
+                terminate_process_by_pid(pid);
             }
         }
 
@@ -756,5 +827,14 @@ mod tests {
         assert!(!is_successful_clash_status(
             reqwest::StatusCode::INTERNAL_SERVER_ERROR
         ));
+    }
+
+    #[test]
+    fn pid_file_path_lives_in_app_config_dir() {
+        let path = pid_file_path(std::path::Path::new("C:/tmp/myproxy"));
+        assert_eq!(
+            path,
+            std::path::Path::new("C:/tmp/myproxy").join("sing-box.pid")
+        );
     }
 }

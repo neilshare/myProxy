@@ -25,6 +25,8 @@ export default function Proxies() {
     const [pasteToast, setPasteToast] = useState('');
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [isBulkOperating, setIsBulkOperating] = useState(false);
+    const [isAddingSub, setIsAddingSub] = useState(false);
+    const [addSubError, setAddSubError] = useState('');
 
     useEffect(() => {
         fetchNodes();
@@ -77,7 +79,9 @@ export default function Proxies() {
     }, [handlePaste]);
 
     const handleAddSub = async () => {
-        if (!subUrl.trim()) return;
+        if (!subUrl.trim() || isAddingSub) return;
+        setIsAddingSub(true);
+        setAddSubError('');
         try {
             await addSubscription(subUrl.trim());
             setSubUrl('');
@@ -85,8 +89,12 @@ export default function Proxies() {
             setPasteToast(t('proxies.addSubSuccess'));
             setTimeout(() => setPasteToast(''), 2500);
         } catch (e: unknown) {
-            setPasteToast(`${t('proxies.addSubFailure')}: ${e}`);
-            setTimeout(() => setPasteToast(''), 3000);
+            const message = String(e);
+            setAddSubError(message);
+            setPasteToast(`${t('proxies.addSubFailure')}: ${message}`);
+            setTimeout(() => setPasteToast(''), 5000);
+        } finally {
+            setIsAddingSub(false);
         }
     };
 
@@ -191,11 +199,11 @@ export default function Proxies() {
             </div>
 
             {isAddDialogOpen && (
-                <div className="dialog-overlay" onClick={() => setIsAddDialogOpen(false)}>
+                <div className="dialog-overlay" onClick={() => !isAddingSub && setIsAddDialogOpen(false)}>
                     <div className="dialog-content" onClick={e => e.stopPropagation()}>
                         <div className="dialog-header">
                             <h3>{t('proxies.addDialogTitle')}</h3>
-                            <button className="close-btn" onClick={() => setIsAddDialogOpen(false)}>
+                            <button className="close-btn" onClick={() => setIsAddDialogOpen(false)} disabled={isAddingSub}>
                                 <X size={20} />
                             </button>
                         </div>
@@ -204,14 +212,27 @@ export default function Proxies() {
                                 type="text"
                                 placeholder={t('proxies.addDialogPlaceholder')}
                                 value={subUrl}
-                                onChange={e => setSubUrl(e.target.value)}
+                                onChange={e => {
+                                    setSubUrl(e.target.value);
+                                    setAddSubError('');
+                                }}
                                 className="sub-input"
+                                disabled={isAddingSub}
                                 autoFocus
                             />
+                            {addSubError && (
+                                <div className="dialog-error" role="alert">
+                                    {addSubError}
+                                </div>
+                            )}
                         </div>
                         <div className="dialog-footer">
-                            <button className="btn-cancel" onClick={() => setIsAddDialogOpen(false)}>{t('proxies.cancel')}</button>
-                            <button className="btn-ok" onClick={handleAddSub}>{t('proxies.confirm')}</button>
+                            <button className="btn-cancel" onClick={() => setIsAddDialogOpen(false)} disabled={isAddingSub}>
+                                {t('proxies.cancel')}
+                            </button>
+                            <button className="btn-ok" onClick={handleAddSub} disabled={isAddingSub || !subUrl.trim()}>
+                                {isAddingSub ? <Loader2 className="animate-spin" size={16} /> : t('proxies.confirm')}
+                            </button>
                         </div>
                     </div>
                 </div>

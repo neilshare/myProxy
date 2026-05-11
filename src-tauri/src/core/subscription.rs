@@ -3,10 +3,12 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const SUBSCRIPTION_USER_AGENT: &str = "ClashMetaForAndroid/2.11.0 myProxy/0.2.0";
+
 /// R-5: Fetch subscription text from URL with timeout and size limit
 pub async fn fetch_subscription(url: &str) -> Result<String, String> {
     let client = reqwest::Client::builder()
-        .user_agent("clash-verge/v1.3.8")
+        .user_agent(SUBSCRIPTION_USER_AGENT)
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())?;
@@ -53,6 +55,41 @@ fn generate_id() -> String {
     let since_the_epoch = start.duration_since(UNIX_EPOCH).unwrap();
     let counter = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("{:x}-{:x}", since_the_epoch.as_micros(), counter)
+}
+
+fn normalized_str(value: Option<&str>) -> String {
+    value.unwrap_or("").trim().to_ascii_lowercase()
+}
+
+fn clash_field_is_anytls(json_clash: &Value, field: &str) -> bool {
+    normalized_str(json_clash[field].as_str()) == "anytls"
+}
+
+fn infer_clash_proxy_type(json_clash: &Value) -> String {
+    let raw_type = normalized_str(json_clash["type"].as_str());
+
+    if raw_type == "trojan"
+        && (clash_field_is_anytls(json_clash, "network")
+            || clash_field_is_anytls(json_clash, "protocol")
+            || clash_field_is_anytls(json_clash, "transport"))
+    {
+        return "anytls".to_string();
+    }
+
+    match raw_type.as_str() {
+        "ss" => "shadowsocks".to_string(),
+        "hy2" => "hysteria2".to_string(),
+        "anytls" => "anytls".to_string(),
+        "tuic" => "tuic".to_string(),
+        t => t.to_string(),
+    }
+}
+
+fn is_clash_policy_group(proxy_type: &str) -> bool {
+    matches!(
+        proxy_type,
+        "selector" | "urltest" | "fallback" | "load-balance" | "relay" | "direct" | "reject"
+    )
 }
 
 /// Parse subscription text into a list of generic node definitions
@@ -685,20 +722,14 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                             .as_str()
                             .unwrap_or("Clash Node")
                             .to_string();
-                        let raw_type = json_clash["type"]
-                            .as_str()
-                            .unwrap_or("unknown")
-                            .to_lowercase();
+                        let singbox_type = infer_clash_proxy_type(&json_clash);
+                        if is_clash_policy_group(&singbox_type) {
+                            continue;
+                        }
 
                         // DEEP CONVERSION: Clash -> SingBox
                         let mut sb_config = json!({
-                            "type": match raw_type.as_str() {
-                                "ss" => "shadowsocks",
-                                "hy2" => "hysteria2",
-                                "anytls" => "anytls",
-                                "tuic" => "tuic",
-                                t => t
-                            },
+                            "type": singbox_type,
                             "tag": name,
                             "server": json_clash["server"].as_str().unwrap_or("127.0.0.1"),
                             "server_port": json_clash["port"].as_u64().unwrap_or(443)
@@ -730,9 +761,9 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
 
                         // TLS Nesting
                         let tls_enabled = json_clash["tls"].as_bool().unwrap_or(false)
-                            || raw_type == "anytls"
-                            || raw_type == "trojan"
-                            || raw_type == "tuic";
+                            || sb_config["type"] == "anytls"
+                            || sb_config["type"] == "trojan"
+                            || sb_config["type"] == "tuic";
                         if tls_enabled {
                             let mut tls_obj = json!({ "enabled": true });
                             if let Some(sni) = json_clash["sni"].as_str() {
@@ -756,7 +787,7 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                         }
 
                         // Transport Nesting (WS)
-                        let network = json_clash["network"].as_str().unwrap_or("");
+                        let network = normalized_str(json_clash["network"].as_str());
                         if network == "ws" {
                             let mut ws_obj = json!({ "type": "ws" });
                             if let Some(opts) = json_clash.get("ws-opts") {
@@ -784,4 +815,121 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
 
     log::info!("Parsed {} nodes from subscription", nodes.len());
     nodes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subscription_fetch_prefers_clash_meta_format() {
+        assert!(SUBSCRIPTION_USER_AGENT.contains("ClashMeta"));
+        assert!(!SUBSCRIPTION_USER_AGENT.contains("clash"));
+    }
+
+    #[test]
+    fn clash_trojan_compat_anytls_marker_imports_as_anytls() {
+        let nodes = parse_subscription(
+            r#"
+proxies:
+  - name: jp02
+    type: trojan
+    server: jp02.shcdn.xyz
+    port: 21103
+    password: secret
+    network: anytls
+    tls: true
+    alpn:
+      - h2
+      - http/1.1
+"#,
+        );
+
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0]["type"], "anytls");
+        assert_eq!(nodes[0]["config"]["type"], "anytls");
+        assert_eq!(nodes[0]["config"]["server"], "jp02.shcdn.xyz");
+        assert_eq!(nodes[0]["config"]["server_port"], 21103);
+        assert_eq!(nodes[0]["config"]["tls"]["enabled"], true);
+    }
+
+    #[test]
+    fn clash_yaml_native_anytls_imports_as_anytls() {
+        let nodes = parse_subscription(
+            r#"
+proxies:
+  - name: jp02
+    type: anytls
+    server: jp02.shcdn.xyz
+    port: 21103
+    password: secret
+    tls: true
+    alpn:
+      - h2
+      - http/1.1
+"#,
+        );
+
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0]["type"], "anytls");
+        assert_eq!(nodes[0]["config"]["type"], "anytls");
+        assert_eq!(nodes[0]["config"]["tls"]["alpn"][0], "h2");
+    }
+
+    #[test]
+    fn clash_yaml_policy_groups_are_not_imported_as_nodes() {
+        let nodes = parse_subscription(
+            r#"
+proxies:
+  - name: real
+    type: vmess
+    server: example.com
+    port: 443
+    uuid: 00000000-0000-0000-0000-000000000000
+    cipher: auto
+  - name: 节点选择
+    type: selector
+    proxies:
+      - real
+  - name: 自动选择
+    type: urltest
+    proxies:
+      - real
+  - name: direct
+    type: direct
+"#,
+        );
+
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0]["name"], "real");
+        assert_eq!(nodes[0]["type"], "vmess");
+    }
+
+    #[test]
+    fn sing_box_json_anytls_outbound_is_preserved() {
+        let nodes = parse_subscription(
+            r#"
+{
+  "outbounds": [
+    {
+      "type": "anytls",
+      "tag": "jp02",
+      "server": "jp02.shcdn.xyz",
+      "server_port": 21103,
+      "password": "secret",
+      "tls": {
+        "enabled": true,
+        "alpn": ["h2", "http/1.1"]
+      }
+    }
+  ]
+}
+"#,
+        );
+
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0]["type"], "anytls");
+        assert_eq!(nodes[0]["config"]["type"], "anytls");
+        assert_eq!(nodes[0]["config"]["tls"]["alpn"][0], "h2");
+    }
 }
