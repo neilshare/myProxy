@@ -26,6 +26,7 @@ pub fn run() {
         .manage(core::singbox::SingBoxManager::new())
         .manage(core::state::AppState::new())
         .setup(|app| {
+            log::info!("[PERF] Setup start");
             app.handle().plugin(
                 tauri_plugin_log::Builder::default()
                     .level(log::LevelFilter::Info)
@@ -33,16 +34,20 @@ pub fn run() {
             )?;
 
             tray::setup_tray(app)?;
+            log::info!("[PERF] Tray setup complete");
             core::singbox::SingBoxManager::cleanup_stale_pid_file(app.handle());
+            log::info!("[PERF] PID cleanup complete");
 
             // Sync tray with saved state
             let handle = app.handle().clone();
+            log::info!("[PERF] Fetching proxy state for tray...");
             if let Ok(state_val) = commands::proxy::get_proxy_state(handle.clone()) {
                 let mode = state_val
                     .get("mode")
                     .and_then(|v| v.as_str())
                     .unwrap_or("rule");
                 tray::update_tray_menu(&handle, mode, false, "en-US");
+                log::info!("[PERF] Initial tray menu updated with mode: {}", mode);
             }
 
             // R-2: 'Hide on Close' — prevent app termination on window close, keep proxy running

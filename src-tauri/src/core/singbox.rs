@@ -42,6 +42,49 @@ fn terminate_process_by_pid(pid: u32) {
     }
 }
 
+/// Helper to check if a process is still alive by its handle
+#[cfg(target_os = "windows")]
+fn is_handle_alive(handle: windows_sys::Win32::Foundation::HANDLE) -> bool {
+    if handle == 0 {
+        return false;
+    }
+    unsafe {
+        let mut exit_code: u32 = 0;
+        // STILL_ACTIVE is 259
+        if windows_sys::Win32::System::Threading::GetExitCodeProcess(handle, &mut exit_code) != 0 {
+            exit_code == 259
+        } else {
+            false
+        }
+    }
+}
+
+/// Helper to check if a process is still alive by its PID
+fn is_pid_alive(pid: u32) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        unsafe {
+            use windows_sys::Win32::Foundation::{CloseHandle, FALSE};
+            use windows_sys::Win32::System::Threading::{
+                OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            };
+            // Use limited query info to be more likely to succeed for elevated processes
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if handle != 0 {
+                let alive = is_handle_alive(handle);
+                CloseHandle(handle);
+                alive
+            } else {
+                false
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        unsafe { libc::kill(pid as i32, 0) == 0 }
+    }
+}
+
 fn is_successful_clash_status(status: StatusCode) -> bool {
     status.is_success()
 }
@@ -467,6 +510,28 @@ impl SingBoxManager {
 
         // ── Log tailing + health monitoring task ──
         let mode_str = mode.to_string();
+        
+        let (target_pid, target_handle) = {
+            let pid_guard = self.elevated_pid.lock().await;
+            #[cfg(target_os = "windows")]
+            let process_guard = self.elevated_process.lock().await;
+            
+            let mut pid = *pid_guard;
+            #[cfg(target_os = "windows")]
+            let handle = *process_guard;
+            
+            // If not an elevated process, try to get PID from the sidecar child
+            if pid.is_none() {
+                let child_guard = self.child.lock().await;
+                if let Some(child) = &*child_guard {
+                    pid = Some(child.pid());
+                }
+            }
+            
+            (pid, 
+             #[cfg(target_os = "windows")]
+             handle)
+        };
 
         // For system mode, wait a bit for the process to start listening
         if mode_str == "system" {
@@ -501,6 +566,7 @@ impl SingBoxManager {
 
             let mut pos = 0u64;
             let mut last_health_check = std::time::Instant::now();
+            let mut health_failure_count = 0;
 
             loop {
                 // Open with sharing permissions on Windows to avoid locking
@@ -559,45 +625,48 @@ impl SingBoxManager {
                                 }
                                 _ => {
                                     // ── Periodic health check every 15 seconds ──
-                                    if last_health_check.elapsed().as_secs() > 15 {
-                                        #[cfg(target_os = "windows")]
-                                        {
-                                            let out = std::process::Command::new("tasklist")
-                                                .args(["/NH"])
-                                                .creation_flags(CREATE_NO_WINDOW)
-                                                .output();
-                                            if let Ok(out) = out {
-                                                let list = String::from_utf8_lossy(&out.stdout);
-                                                if !list.contains("sing-box") {
-                                                    log::error!("sing-box process not found in tasklist (mode={})", mode_str);
-                                                    let _ = app_clone.emit(
-                                                        "singbox-error",
-                                                        "代理核心进程已意外退出。",
-                                                    );
-                                                    return;
+                                    if last_health_check.elapsed().as_secs() >= 15 {
+                                        let is_alive = {
+                                            #[cfg(target_os = "windows")]
+                                            {
+                                                // Priority 1: Check by direct handle if available
+                                                if let Some(h) = target_handle {
+                                                    is_handle_alive(h.0)
+                                                } else if let Some(pid) = target_pid {
+                                                    // Priority 2: Check by PID
+                                                    is_pid_alive(pid)
+                                                } else {
+                                                    false
                                                 }
                                             }
-                                        }
+                                            #[cfg(not(target_os = "windows"))]
+                                            {
+                                                if let Some(pid) = target_pid {
+                                                    is_pid_alive(pid)
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                        };
 
-                                        #[cfg(target_os = "macos")]
-                                        {
-                                            let out = std::process::Command::new("pgrep")
-                                                .args(["-f", "sing-box"])
-                                                .output();
-                                            if let Ok(out) = out {
-                                                if out.stdout.is_empty() || !out.status.success() {
-                                                    log::error!("sing-box process not found via pgrep (mode={})", mode_str);
-                                                    let _ = app_clone.emit(
-                                                        "singbox-error",
-                                                        "代理核心进程已意外退出。",
-                                                    );
-                                                    return;
-                                                }
+                                        if !is_alive {
+                                            health_failure_count += 1;
+                                            // Allow 2 consecutive failures to avoid transient issues
+                                            if health_failure_count >= 2 {
+                                                log::error!("sing-box process health check failed (mode={})", mode_str);
+                                                let _ = app_clone.emit(
+                                                    "singbox-error",
+                                                    "代理核心进程已意外退出。",
+                                                );
+                                                return;
                                             }
+                                        } else {
+                                            health_failure_count = 0;
                                         }
 
                                         last_health_check = std::time::Instant::now();
                                     }
+
                                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                                 }
                             }

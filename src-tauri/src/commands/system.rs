@@ -40,11 +40,13 @@ pub async fn start_traffic_push(app: AppHandle) -> Result<(), String> {
                                 resp.status(),
                                 consecutive_failures
                             );
-                            if consecutive_failures >= 15 {
-                                IS_POLLING.store(false, Ordering::Relaxed);
-                                break;
+                            if consecutive_failures >= 20 {
+                                log::warn!("Traffic push encountering many failures, slowing down...");
+                                tokio::time::sleep(Duration::from_secs(5)).await;
+                                consecutive_failures = 0;
+                            } else {
+                                tokio::time::sleep(Duration::from_secs(1)).await;
                             }
-                            tokio::time::sleep(Duration::from_secs(1)).await;
                             continue;
                         }
 
@@ -98,15 +100,16 @@ pub async fn start_traffic_push(app: AppHandle) -> Result<(), String> {
                     }
                     Err(_) => {
                         consecutive_failures += 1;
-                        if consecutive_failures >= 15 {
-                            IS_POLLING.store(false, Ordering::Relaxed);
+                        if consecutive_failures >= 20 {
                             log::warn!(
-                                "Traffic push auto-stopped after {} consecutive failures",
+                                "Traffic push encountered {} consecutive connection errors, slowing down...",
                                 consecutive_failures
                             );
-                            break;
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                            consecutive_failures = 0;
+                        } else {
+                            tokio::time::sleep(Duration::from_secs(1)).await;
                         }
-                        tokio::time::sleep(Duration::from_secs(1)).await;
                     }
                 }
             }

@@ -26,6 +26,7 @@ interface ProxyState {
     startHealthCheck: () => void;
     stopHealthCheck: () => void;
     lastHealthStatus: boolean | null; // R-6: track status changes to avoid log flooding
+    handleExternalError: (message: string) => void;
 }
 
 interface PersistedProxyState {
@@ -364,5 +365,14 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
             healthCheckInterval = null;
         }
         set({ lastHealthStatus: null });
+    },
+
+    handleExternalError: (message: string) => {
+        const { isConnected } = get();
+        if (isConnected) {
+            set({ isConnected: false, isHealthy: false, lastError: message });
+            useLogStore.getState().addErrorLog('核心引擎异常', message);
+            get().stopHealthCheck();
+        }
     },
 }));

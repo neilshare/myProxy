@@ -6,10 +6,62 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>myproxy</title>
     <!-- Removed external font CDNs to prevent startup hangs in restricted networks -->
+    <style>
+      /* Inline critical CSS for instant splash screen before any JS loads */
+      body { margin: 0; background: #020617; }
+      #root-splash {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        width: 100vw;
+        background: #020617;
+        gap: 20px;
+        position: fixed;
+        top: 0;
+        left: 0;
+        z-index: 99999;
+        transition: opacity 0.3s ease-out;
+      }
+      #root-splash.hidden { opacity: 0; pointer-events: none; }
+      #root-splash .logo {
+        font-size: 28px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        background: linear-gradient(135deg, #f59e0b, #fff);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      #root-splash .spinner {
+        width: 32px; height: 32px;
+        border: 2px solid rgba(51,65,85,0.5);
+        border-top-color: #f59e0b;
+        border-radius: 50%;
+        animation: sp 0.8s linear infinite;
+      }
+      #root-splash .status {
+        color: #64748b;
+        font-size: 11px;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        font-family: system-ui, sans-serif;
+      }
+      @keyframes sp { to { transform: rotate(360deg); } }
+    </style>
   </head>
   <body>
+    <!-- Instant splash screen — visible before any JS loads -->
+    <div id="root-splash">
+      <div class="logo">myProxy</div>
+      <div class="spinner"></div>
+      <div class="status">Loading...</div>
+    </div>
+
     <!-- Global Error Handler for debugging Blank Screens -->
     <script>
+      window.__PERF_HTML_START = performance.now();
+      console.log('[PERF] HTML script executing at', window.__PERF_HTML_START.toFixed(0), 'ms');
       window.addEventListener('error', function(e) {
         var errDiv = document.createElement('div');
         errDiv.style.cssText = 'color:red; background:white; position:absolute; z-index:9999; top:0; left:0; padding: 20px; font-family: monospace; width:100vw; height:100vh; overflow: auto;';

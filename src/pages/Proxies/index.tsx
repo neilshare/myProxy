@@ -9,6 +9,7 @@ import {
     LayoutGrid, List, AlertTriangle, Loader2 
 } from 'lucide-react';
 import './Proxies.css';
+import { AddNodeDialog } from './AddNodeDialog';
 
 export default function Proxies() {
     const { t } = useTranslation();
@@ -21,13 +22,11 @@ export default function Proxies() {
     
     const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
     const [isConfirmBulkDeleteOpen, setIsConfirmBulkDeleteOpen] = useState(false);
-    const [subUrl, setSubUrl] = useState('');
     const [pasteToast, setPasteToast] = useState('');
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [isBulkOperating, setIsBulkOperating] = useState(false);
     const [isAddingSub, setIsAddingSub] = useState(false);
     const [addSubError, setAddSubError] = useState('');
-
     useEffect(() => {
         fetchNodes();
     }, [fetchNodes]);
@@ -36,6 +35,7 @@ export default function Proxies() {
 
     // Ctrl+V paste handler for URI import
     const handlePaste = useCallback(async (e: KeyboardEvent) => {
+        if (isAddDialogOpen) return;
         if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
             // 1. Immediately prevent default to stop native paste or double trigger
             e.preventDefault();
@@ -71,28 +71,26 @@ export default function Proxies() {
                 isImportingRef.current = false;
             }
         }
-    }, [addNodeFromUri, t]);
+    }, [addNodeFromUri, t, isAddDialogOpen]);
 
     useEffect(() => {
         window.addEventListener('keydown', handlePaste, true); // use capture phase
         return () => window.removeEventListener('keydown', handlePaste, true);
     }, [handlePaste]);
 
-    const handleAddSub = async () => {
-        if (!subUrl.trim() || isAddingSub) return;
+
+    const handleAddSub = async (url: string) => {
+        if (!url.trim() || isAddingSub) return;
         setIsAddingSub(true);
         setAddSubError('');
         try {
-            await addSubscription(subUrl.trim());
-            setSubUrl('');
+            await addSubscription(url.trim());
             setIsAddDialogOpen(false);
             setPasteToast(t('proxies.addSubSuccess'));
             setTimeout(() => setPasteToast(''), 2500);
         } catch (e: unknown) {
             const message = String(e);
             setAddSubError(message);
-            setPasteToast(`${t('proxies.addSubFailure')}: ${message}`);
-            setTimeout(() => setPasteToast(''), 5000);
         } finally {
             setIsAddingSub(false);
         }
@@ -198,45 +196,14 @@ export default function Proxies() {
                 <span>{t('proxies.pasteHint')}</span>
             </div>
 
-            {isAddDialogOpen && (
-                <div className="dialog-overlay" onClick={() => !isAddingSub && setIsAddDialogOpen(false)}>
-                    <div className="dialog-content" onClick={e => e.stopPropagation()}>
-                        <div className="dialog-header">
-                            <h3>{t('proxies.addDialogTitle')}</h3>
-                            <button className="close-btn" onClick={() => setIsAddDialogOpen(false)} disabled={isAddingSub}>
-                                <X size={20} />
-                            </button>
-                        </div>
-                        <div className="dialog-body">
-                            <input
-                                type="text"
-                                placeholder={t('proxies.addDialogPlaceholder')}
-                                value={subUrl}
-                                onChange={e => {
-                                    setSubUrl(e.target.value);
-                                    setAddSubError('');
-                                }}
-                                className="sub-input"
-                                disabled={isAddingSub}
-                                autoFocus
-                            />
-                            {addSubError && (
-                                <div className="dialog-error" role="alert">
-                                    {addSubError}
-                                </div>
-                            )}
-                        </div>
-                        <div className="dialog-footer">
-                            <button className="btn-cancel" onClick={() => setIsAddDialogOpen(false)} disabled={isAddingSub}>
-                                {t('proxies.cancel')}
-                            </button>
-                            <button className="btn-ok" onClick={handleAddSub} disabled={isAddingSub || !subUrl.trim()}>
-                                {isAddingSub ? <Loader2 className="animate-spin" size={16} /> : t('proxies.confirm')}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            <AddNodeDialog 
+                isOpen={isAddDialogOpen}
+                onClose={() => setIsAddDialogOpen(false)}
+                onConfirm={handleAddSub}
+                isSubmitting={isAddingSub}
+                error={addSubError}
+                setError={setAddSubError}
+            />
 
             {proxiesViewMode === 'grid' ? (
                 <div className="node-grid">

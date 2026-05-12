@@ -106,13 +106,20 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect::<String>();
-    let decoded_content = if let Ok(bytes) = general_purpose::STANDARD.decode(&trimmed_content) {
+        
+    let padded_content = match trimmed_content.len() % 4 {
+        2 => format!("{}==", trimmed_content),
+        3 => format!("{}=", trimmed_content),
+        _ => trimmed_content.clone(),
+    };
+
+    let decoded_content = if let Ok(bytes) = general_purpose::STANDARD.decode(&padded_content) {
         log::debug!("Successfully decoded subscription via Standard Base64");
         String::from_utf8(bytes).unwrap_or_else(|e| {
             log::warn!("Base64 decoded bytes are not valid UTF-8: {}", e);
             content.to_string()
         })
-    } else if let Ok(bytes) = general_purpose::URL_SAFE.decode(&trimmed_content) {
+    } else if let Ok(bytes) = general_purpose::URL_SAFE.decode(&padded_content) {
         log::debug!("Successfully decoded subscription via URL-safe Base64");
         String::from_utf8(bytes).unwrap_or_else(|e| {
             log::warn!("Base64 decoded bytes are not valid UTF-8: {}", e);
@@ -295,7 +302,7 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
 
                 if addr_parts.len() == 2 {
                     let server = addr_parts[0];
-                    let port = addr_parts[1].parse::<u16>().unwrap_or(443);
+                    let port = addr_parts[1].trim_end_matches('/').parse::<u16>().unwrap_or(443);
 
                     let mut singbox_config = json!({
                         "type": "vless",
@@ -405,7 +412,7 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
                 let addr_parts: Vec<&str> = core_parts[1].split(':').collect();
                 if addr_parts.len() == 2 {
                     let server = addr_parts[0];
-                    let port = addr_parts[1].parse::<u16>().unwrap_or(443);
+                    let port = addr_parts[1].trim_end_matches('/').parse::<u16>().unwrap_or(443);
 
                     if let Ok(decoded_info) = general_purpose::STANDARD.decode(core_parts[0]) {
                         if let Ok(info_str) = String::from_utf8(decoded_info) {
@@ -457,7 +464,7 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
 
                 if addr_parts.len() == 2 {
                     let server = addr_parts[0];
-                    let port = addr_parts[1].parse::<u16>().unwrap_or(443);
+                    let port = addr_parts[1].trim_end_matches('/').parse::<u16>().unwrap_or(443);
 
                     let mut singbox_config = json!({
                         "type": "trojan",
@@ -522,7 +529,7 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
 
                 if addr_parts.len() == 2 {
                     let server = addr_parts[0];
-                    let port = addr_parts[1].parse::<u16>().unwrap_or(443);
+                    let port = addr_parts[1].trim_end_matches('/').parse::<u16>().unwrap_or(443);
 
                     let mut singbox_config = json!({
                         "type": "anytls",
@@ -585,7 +592,7 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
 
                 if addr_parts.len() == 2 {
                     let server = addr_parts[0];
-                    let port = addr_parts[1].parse::<u16>().unwrap_or(443);
+                    let port = addr_parts[1].trim_end_matches('/').parse::<u16>().unwrap_or(443);
 
                     let mut singbox_config = json!({
                         "type": "hysteria2",
@@ -651,7 +658,7 @@ pub fn parse_subscription(content: &str) -> Vec<Value> {
 
                 if addr_parts.len() == 2 {
                     let server = addr_parts[0];
-                    let port = addr_parts[1].parse::<u16>().unwrap_or(443);
+                    let port = addr_parts[1].trim_end_matches('/').parse::<u16>().unwrap_or(443);
 
                     let mut singbox_config = json!({
                         "type": "tuic",
