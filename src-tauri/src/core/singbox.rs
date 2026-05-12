@@ -9,9 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Mutex;
 
 #[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+const PID_FILE_NAME: &str = "sing-box.pid";
 
 fn pid_file_path(app_config_dir: &Path) -> PathBuf {
     app_config_dir.join("sing-box.pid")
