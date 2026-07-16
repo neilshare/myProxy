@@ -9,7 +9,7 @@ export type ProxyMode = 'off' | 'system' | 'tun' | 'rule';
 interface ProxyState {
     isConnected: boolean;
     isConnecting: boolean;
-    mode: string;
+    mode: ProxyMode;
     globalProxy: boolean;
     activeNodeId: string;
     recentNodes: string[];
@@ -17,7 +17,7 @@ interface ProxyState {
     isHealthy: boolean;
     lastHealthCheck: Date | null;
     fetchProxyState: () => Promise<void>;
-    setMode: (mode: string) => Promise<void>;
+    setMode: (mode: ProxyMode) => Promise<void>;
     toggleGlobalProxy: (global: boolean) => Promise<void>;
     selectNode: (nodeId: string) => Promise<void>;
     toggleConnect: () => Promise<void>;
@@ -41,6 +41,12 @@ interface ProxyHealthResult {
 }
 
 let healthCheckInterval: ReturnType<typeof setInterval> | null = null;
+
+function toProxyMode(mode?: string): ProxyMode {
+    return mode === 'off' || mode === 'system' || mode === 'tun' || mode === 'rule'
+        ? mode
+        : 'rule';
+}
 
 /// M-1: Helper to build port/DNS config from settingsStore
 function getSettingsConfig() {
@@ -74,7 +80,7 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
             const state = await invoke<PersistedProxyState>('get_proxy_state');
             set({
                 activeNodeId: state.active_node_id || '',
-                mode: state.mode || 'rule',
+                mode: toProxyMode(state.mode),
                 globalProxy: state.global_proxy || false,
             });
             useLogStore.getState().addOperationLog('代理状态已加载', 
@@ -177,6 +183,15 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
         const nodes = useNodeStore.getState().nodes;
         const selectedNode = nodes.find(n => n.id === nodeId);
         const logStore = useLogStore.getState();
+
+        // Deleting the active node clears the persisted selection. Starting the
+        // proxy still requires an existing node, so an empty ID is safe here.
+        if (!nodeId) {
+            set({ activeNodeId: '' });
+            await invoke('save_proxy_state', { nodeId: '', mode, globalProxy });
+            logStore.addOperationLog('已清除当前节点');
+            return;
+        }
 
         if (!selectedNode) {
             logStore.addErrorLog('选择节点失败', '未找到指定节点');

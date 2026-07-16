@@ -25,14 +25,13 @@ export const AddNodeDialog: React.FC<AddNodeDialogProps> = ({
 
     useEffect(() => {
         if (isOpen) {
-            setInputContent('');
-            setError('');
             // Focus textarea when dialog opens
-            setTimeout(() => {
+            const timeout = window.setTimeout(() => {
                 textareaRef.current?.focus();
             }, 50);
+            return () => window.clearTimeout(timeout);
         }
-    }, [isOpen, setError]);
+    }, [isOpen]);
 
     useEffect(() => {
         const handleGlobalPaste = (e: ClipboardEvent) => {
@@ -51,18 +50,25 @@ export const AddNodeDialog: React.FC<AddNodeDialogProps> = ({
         };
 
         if (isOpen) {
-            window.addEventListener('paste', handleGlobalPaste as any);
+            window.addEventListener('paste', handleGlobalPaste);
         }
         
         return () => {
-            window.removeEventListener('paste', handleGlobalPaste as any);
+            window.removeEventListener('paste', handleGlobalPaste);
         };
     }, [isOpen, setError]);
 
+    const handleClose = () => {
+        if (isSubmitting) return;
+        setInputContent('');
+        setError('');
+        onClose();
+    };
 
     const handleConfirm = async () => {
         if (!inputContent.trim() || isSubmitting) return;
         await onConfirm(inputContent.trim());
+        setInputContent('');
     };
 
     const handlePaste = async () => {
@@ -83,18 +89,18 @@ export const AddNodeDialog: React.FC<AddNodeDialogProps> = ({
             handleConfirm();
         }
         if (e.key === 'Escape') {
-            onClose();
+            handleClose();
         }
     };
 
     if (!isOpen) return null;
 
     return (
-        <div className="dialog-overlay" onClick={() => !isSubmitting && onClose()}>
+        <div className="dialog-overlay" onClick={handleClose}>
             <div className="dialog-content add-node-dialog" onClick={e => e.stopPropagation()}>
                 <div className="dialog-header">
                     <h3>{t('proxies.addDialogTitle')}</h3>
-                    <button className="close-btn" onClick={onClose} disabled={isSubmitting}>
+                    <button className="close-btn" onClick={handleClose} disabled={isSubmitting}>
                         <X size={20} />
                     </button>
                 </div>
@@ -131,7 +137,7 @@ export const AddNodeDialog: React.FC<AddNodeDialogProps> = ({
                     </p>
                 </div>
                 <div className="dialog-footer">
-                    <button className="btn-cancel" onClick={onClose} disabled={isSubmitting}>
+                    <button className="btn-cancel" onClick={handleClose} disabled={isSubmitting}>
                         {t('proxies.cancel')}
                     </button>
                     <button className="btn-ok" onClick={handleConfirm} disabled={isSubmitting || !inputContent.trim()}>

@@ -149,49 +149,9 @@ pub async fn refresh_rule_subscription(
     let path = cache_dir.join(&file_name);
     let tmp_path = cache_dir.join(format!("{}.tmp", sanitized_tag));
 
-    log::info!("Refreshing rule set: {} from {}", sanitized_tag, url);
-
-    let client = reqwest::Client::builder()
-        .user_agent("clash-verge/v1.3.8")
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("Network error: {}", e))?;
-
-    // M-2: Check HTTP status
-    if !resp.status().is_success() {
-        return Err(format!("规则下载失败: HTTP {}", resp.status()));
-    }
-
-    // M-2: Check Content-Length (50MB limit for rule sets)
-    const MAX_RULE_SIZE: u64 = 50 * 1024 * 1024;
-    if let Some(len) = resp.content_length() {
-        if len > MAX_RULE_SIZE {
-            return Err(format!(
-                "规则文件过大 ({:.1}MB)，上限为50MB",
-                len as f64 / 1024.0 / 1024.0
-            ));
-        }
-    }
-
-    // M-2: Stream download with byte limit (handles missing Content-Length)
-    let mut total_bytes: u64 = 0;
-    let mut body_bytes = Vec::new();
-    let mut stream = resp.bytes_stream();
-    use futures_util::StreamExt;
-    while let Some(chunk_result) = stream.next().await {
-        let chunk = chunk_result.map_err(|e| format!("下载中断: {}", e))?;
-        total_bytes += chunk.len() as u64;
-        if total_bytes > MAX_RULE_SIZE {
-            return Err("规则文件超过50MB限制，已中止下载".to_string());
-        }
-        body_bytes.extend_from_slice(&chunk);
-    }
+    log::info!("Refreshing rule set: {}", sanitized_tag);
+    let body_bytes = crate::core::http::fetch_limited(&url, 50 * 1024 * 1024).await?;
+    let total_bytes = body_bytes.len();
 
     // M-2: Atomic write — write to temp file first, then rename
     fs::write(&tmp_path, &body_bytes).map_err(|e| format!("Failed to write temp cache: {}", e))?;
@@ -215,27 +175,7 @@ pub async fn get_rule_set_content(url: String) -> Result<String, String> {
         return Ok("Binary SRS file content (Preview not available for binary format)".to_string());
     }
 
-    let client = reqwest::Client::builder()
-        .user_agent("clash-verge/v1.3.8")
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("Fetch failed: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
-    }
-
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("Decode failed: {}", e))?;
-    Ok(text)
+    crate::core::http::fetch_limited_text(&url, 1024 * 1024).await
 }
 
 #[command]

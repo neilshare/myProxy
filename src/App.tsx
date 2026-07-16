@@ -1,109 +1,115 @@
-import { lazy, Suspense, useEffect } from 'react';
-import { HashRouter, Routes, Route } from 'react-router-dom';
-import { AppLayout } from './components/Layout/AppLayout';
-import { useSettingsStore } from './store/settingsStore';
-import { useProxyStore } from './store/proxyStore';
-import { useNodeStore } from './store/nodeStore';
-import { useRuleStore } from './store/ruleStore';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import Dashboard from './pages/Dashboard';
+import { AppLayout } from './components/Layout/AppLayout';
+import { useNodeStore } from './store/nodeStore';
+import { useProxyStore, type ProxyMode } from './store/proxyStore';
+import { useRuleStore } from './store/ruleStore';
+import { useSettingsStore } from './store/settingsStore';
 
+const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Proxies = lazy(() => import('./pages/Proxies'));
 const Rules = lazy(() => import('./pages/Rules'));
 const Logs = lazy(() => import('./pages/Logs'));
 const Traffic = lazy(() => import('./pages/Traffic'));
 const Settings = lazy(() => import('./pages/Settings'));
 
+export type AppPath = '/' | '/proxies' | '/rules' | '/logs' | '/traffic' | '/settings';
+
+const PAGE_BY_PATH: Record<AppPath, React.LazyExoticComponent<() => React.ReactNode>> = {
+  '/': Dashboard,
+  '/proxies': Proxies,
+  '/rules': Rules,
+  '/logs': Logs,
+  '/traffic': Traffic,
+  '/settings': Settings,
+};
+
+function getHashPath(): AppPath {
+  const path = window.location.hash.slice(1).split('?')[0] || '/';
+  return path in PAGE_BY_PATH ? path as AppPath : '/';
+}
+
 function RouteLoading() {
   return (
     <div className="page-loading" aria-busy="true">
       <div className="splash-logo">myProxy</div>
-      <div className="loading-spinner"></div>
+      <div className="loading-spinner" />
       <div className="splash-status">Initializing System...</div>
     </div>
   );
 }
 
 export default function App({ onReady }: { onReady?: () => void }) {
-  const theme = useSettingsStore(s => s.theme);
-  const { setMode, fetchProxyState } = useProxyStore();
+  const setMode = useProxyStore(s => s.setMode);
+  const fetchProxyState = useProxyStore(s => s.fetchProxyState);
   const fetchNodes = useNodeStore(s => s.fetchNodes);
   const fetchRules = useRuleStore(s => s.fetchRules);
+  const theme = useSettingsStore(s => s.theme);
+  const [path, setPath] = useState<AppPath>(getHashPath);
 
-  console.log('[PERF] App component rendering at', performance.now().toFixed(0), 'ms');
+  useEffect(() => onReady?.(), [onReady]);
 
-  // Dismiss the HTML splash screen as soon as App mounts (UI is visible)
   useEffect(() => {
-    console.log('[PERF] App mounted, dismissing splash at', performance.now().toFixed(0), 'ms');
-    onReady?.();
-  }, [onReady]);
-
-  // Load data in background — UI is already visible
-  useEffect(() => {
-    const initData = async () => {
-      console.time('[PERF] initData-total');
-      try {
-        console.time('[PERF] fetchProxyState');
-        const p1 = fetchProxyState().then(() => console.timeEnd('[PERF] fetchProxyState'));
-        
-        console.time('[PERF] fetchNodes');
-        const p2 = fetchNodes().then(() => console.timeEnd('[PERF] fetchNodes'));
-        
-        console.time('[PERF] fetchRules');
-        const p3 = fetchRules().then(() => console.timeEnd('[PERF] fetchRules'));
-        
-        await Promise.all([p1, p2, p3]);
-      } finally {
-        console.timeEnd('[PERF] initData-total');
-      }
-    };
-    initData();
+    void Promise.all([fetchProxyState(), fetchNodes(), fetchRules()]);
   }, [fetchProxyState, fetchNodes, fetchRules]);
 
   useEffect(() => {
-    if (theme === 'system') {
-      const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      document.documentElement.className = isDark ? 'dark-theme' : 'light-theme';
-    } else {
-      document.documentElement.className = theme === 'dark' ? 'dark-theme' : 'light-theme';
-    }
+    const handleHashChange = () => setPath(getHashPath());
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    const applyTheme = () => {
+      const resolvedTheme = theme === 'system'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : theme;
+      document.documentElement.className = `${resolvedTheme}-theme`;
+    };
+
+    applyTheme();
+    if (theme !== 'system') return;
+
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    media.addEventListener('change', applyTheme);
+    return () => media.removeEventListener('change', applyTheme);
   }, [theme]);
 
-  // Handle tray quick actions and engine errors
   useEffect(() => {
     let unlistenTray: UnlistenFn | null = null;
     let unlistenError: UnlistenFn | null = null;
-    
+    let cancelled = false;
+
     const setupListeners = async () => {
-      unlistenTray = await listen<string>('tray-mode-switch', (event) => {
-        setMode(event.payload);
-      });
-      
-      unlistenError = await listen<string>('singbox-error', (event) => {
-        console.error('Core engine error:', event.payload);
-        useProxyStore.getState().handleExternalError(event.payload);
-      });
+      const [stopTray, stopError] = await Promise.all([
+        listen<ProxyMode>('tray-mode-switch', event => void setMode(event.payload)),
+        listen<string>('singbox-error', event => {
+          useProxyStore.getState().handleExternalError(event.payload);
+        }),
+      ]);
+      if (cancelled) {
+        stopTray();
+        stopError();
+      } else {
+        unlistenTray = stopTray;
+        unlistenError = stopError;
+      }
     };
-    setupListeners();
+    void setupListeners();
 
     return () => {
-      if (unlistenTray) unlistenTray();
-      if (unlistenError) unlistenError();
+      cancelled = true;
+      unlistenTray?.();
+      unlistenError?.();
     };
   }, [setMode]);
 
+  const Page = PAGE_BY_PATH[path];
   return (
-    <HashRouter>
-      <Routes>
-        <Route path="/" element={<AppLayout />}>
-          <Route index element={<Dashboard />} />
-          <Route path="proxies" element={<Suspense fallback={<RouteLoading />}><Proxies /></Suspense>} />
-          <Route path="rules" element={<Suspense fallback={<RouteLoading />}><Rules /></Suspense>} />
-          <Route path="logs" element={<Suspense fallback={<RouteLoading />}><Logs /></Suspense>} />
-          <Route path="traffic" element={<Suspense fallback={<RouteLoading />}><Traffic /></Suspense>} />
-          <Route path="settings" element={<Suspense fallback={<RouteLoading />}><Settings /></Suspense>} />
-        </Route>
-      </Routes>
-    </HashRouter>
+    <AppLayout currentPath={path}>
+      <Suspense fallback={<RouteLoading />}>
+        <Page />
+      </Suspense>
+    </AppLayout>
   );
 }

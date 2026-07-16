@@ -78,16 +78,17 @@ pub fn generate_config(
         .unwrap_or(true);
 
     // 1. Port Logic
-    let http_port = port_config
-        .get("http")
-        .and_then(|v| v.as_u64())
-        .map(|v| v as u16)
-        .unwrap_or(27890);
-    let socks_port = port_config
-        .get("socks")
-        .and_then(|v| v.as_u64())
-        .map(|v| v as u16)
-        .unwrap_or(27891);
+    let read_port = |name: &str, default: u16| -> Result<u16, String> {
+        match port_config.get(name).and_then(|value| value.as_u64()) {
+            None => Ok(default),
+            Some(0) => Err(format!("Port {name} must be greater than zero")),
+            Some(value) => {
+                u16::try_from(value).map_err(|_| format!("Port {name} is outside the valid range"))
+            }
+        }
+    };
+    let http_port = read_port("http", 27890)?;
+    let socks_port = read_port("socks", 27891)?;
 
     let mut inbounds = vec![
         json!({
@@ -318,6 +319,18 @@ pub fn generate_config(
     for sub in rule_subs {
         let tag = sub["tag"].as_str().unwrap_or("remote-rules");
         if !sub["enabled"].as_bool().unwrap_or(true) {
+            continue;
+        }
+
+        // Keep rule tags consistent with the download command. Besides
+        // preventing path traversal, this avoids generating a config that
+        // points at a cache file which could never have been written.
+        if tag.is_empty()
+            || !tag.chars().all(|character| {
+                character.is_alphanumeric() || character == '-' || character == '_'
+            })
+        {
+            log::warn!("Ignoring rule subscription with an invalid tag");
             continue;
         }
 

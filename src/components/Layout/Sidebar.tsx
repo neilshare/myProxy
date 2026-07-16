@@ -1,15 +1,19 @@
-import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Home, Globe, Shield, Activity, FileText, Settings, Power } from 'lucide-react';
 import { useProxyStore } from '../../store/proxyStore';
 import './Sidebar.css';
+import type { AppPath } from '../../App';
 
-export function Sidebar() {
+interface SidebarProps {
+    currentPath: AppPath;
+}
+
+export function Sidebar({ currentPath }: SidebarProps) {
     const { t } = useTranslation();
-    const location = useLocation();
-    const { isConnected, toggleConnect } = useProxyStore();
+    const isConnected = useProxyStore(s => s.isConnected);
+    const toggleConnect = useProxyStore(s => s.toggleConnect);
 
-    const navItems = [
+    const navItems: Array<{ path: AppPath; icon: typeof Home; label: string }> = [
         { path: '/', icon: Home, label: t('nav.dashboard') },
         { path: '/proxies', icon: Globe, label: t('nav.proxies') },
         { path: '/rules', icon: Shield, label: t('nav.rules') },
@@ -25,16 +29,17 @@ export function Sidebar() {
             </div>
             <nav className="sidebar-nav">
                 {navItems.map((item) => {
-                    const isActive = location.pathname === item.path;
+                    const isActive = currentPath === item.path;
                     return (
-                        <Link
+                        <a
                             key={item.path}
-                            to={item.path}
+                            href={`#${item.path}`}
                             className={`nav-item ${isActive ? 'active' : ''}`}
+                            aria-current={isActive ? 'page' : undefined}
                         >
                             <item.icon size={20} />
                             <span>{item.label}</span>
-                        </Link>
+                        </a>
                     );
                 })}
             </nav>

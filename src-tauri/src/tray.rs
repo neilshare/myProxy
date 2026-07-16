@@ -20,11 +20,17 @@ pub fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>
                     let h = handle.clone();
                     // S-1: Proactive cleanup before process termination
                     tauri::async_runtime::block_on(async move {
-                        if let Some(mgr) = h.try_state::<crate::core::singbox::SingBoxManager>() {
-                            let _ = mgr.stop().await;
+                        if let (Some(manager), Some(state)) = (
+                            h.try_state::<crate::core::singbox::SingBoxManager>(),
+                            h.try_state::<crate::core::state::AppState>(),
+                        ) {
+                            if let Err(error) =
+                                crate::core::cleanup_proxy_runtime(&manager, &state).await
+                            {
+                                log::error!("Tray shutdown cleanup failed: {}", error);
+                            }
                         }
                         crate::core::singbox::SingBoxManager::remove_pid_file(&h);
-                        let _ = crate::core::sysproxy::disable_system_proxy();
                     });
                     handle.exit(0);
                 }

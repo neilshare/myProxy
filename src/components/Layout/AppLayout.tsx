@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import { useEffect, type ReactNode } from 'react';
+import type { AppPath } from '../../App';
 import { Sidebar } from './Sidebar';
 import { StatusBar } from './StatusBar';
 import { useNodeStore } from '../../store/nodeStore';
@@ -7,7 +7,12 @@ import { useProxyStore } from '../../store/proxyStore';
 import { useTrafficStore } from '../../store/trafficStore';
 import './AppLayout.css';
 
-export function AppLayout() {
+interface AppLayoutProps {
+    children: ReactNode;
+    currentPath: AppPath;
+}
+
+export function AppLayout({ children, currentPath }: AppLayoutProps) {
     const addSubscription = useNodeStore(state => state.addSubscription);
     const isConnected = useProxyStore(state => state.isConnected);
     const startPolling = useTrafficStore(state => state.startPolling);
@@ -49,9 +54,9 @@ export function AppLayout() {
 
     return (
         <div className="app-container">
-            <Sidebar />
+            <Sidebar currentPath={currentPath} />
             <main className="main-content">
-                <Outlet />
+                {children}
             </main>
             <StatusBar />
         </div>

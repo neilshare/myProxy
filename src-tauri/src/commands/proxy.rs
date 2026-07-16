@@ -26,6 +26,9 @@ fn should_preserve_system_proxy_state(mode: &str) -> bool {
 
 /// Step 0: Validate mode-specific prerequisites
 fn validate_prerequisites(mode: &str) -> Result<(), String> {
+    if !matches!(mode, "off" | "system" | "tun" | "rule" | "global") {
+        return Err(format!("Unsupported proxy mode: {mode}"));
+    }
     if should_preserve_system_proxy_state(mode) {
         crate::core::sysproxy::check_proxy_permissions()?;
         log::info!("System proxy permissions verified");
@@ -61,6 +64,13 @@ async fn prepare_config(
 
     // Fetch all nodes
     let all_nodes = crate::commands::subscription::get_nodes(app.clone(), node_state).await?;
+    if selected_node_id.is_empty()
+        || !all_nodes
+            .iter()
+            .any(|node| node["id"].as_str() == Some(selected_node_id))
+    {
+        return Err("Selected proxy node does not exist".to_string());
+    }
 
     // Fetch user rules, rule subscriptions, and routing settings
     let user_rules = crate::commands::rules::get_rules(app.clone()).unwrap_or_else(|_| vec![]);
@@ -99,15 +109,22 @@ async fn prepare_config(
 }
 
 /// Step 6.5: Wait for proxy port to become reachable (increased to 30s for rule-set download)
+fn read_port(port_config: &Value, name: &str, default: u16) -> Result<u16, String> {
+    match port_config.get(name).and_then(|value| value.as_u64()) {
+        None => Ok(default),
+        Some(0) => Err(format!("Port {name} must be greater than zero")),
+        Some(value) => {
+            u16::try_from(value).map_err(|_| format!("Port {name} is outside the valid range"))
+        }
+    }
+}
+
 async fn wait_for_ready(mode: &str, port_config: &Value) -> Result<(), String> {
-    if mode != "system" && mode != "tun" {
+    if mode == "off" {
         return Ok(());
     }
 
-    let http_port = port_config
-        .get("http")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(27890) as u16;
+    let http_port = read_port(port_config, "http", 27890)?;
     let max_retries = 30;
     let mut retries = 0;
 
@@ -149,10 +166,7 @@ async fn wait_for_ready(mode: &str, port_config: &Value) -> Result<(), String> {
 fn configure_system_proxy(mode: &str, port_config: &Value) -> Result<(), String> {
     // Enable system proxy for non-TUN, non-Direct modes
     if should_preserve_system_proxy_state(mode) {
-        let http_port = port_config
-            .get("http")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(27890) as u16;
+        let http_port = read_port(port_config, "http", 27890)?;
 
         let proxy_address = format!("http=127.0.0.1:{};https=127.0.0.1:{}", http_port, http_port);
         log::info!("正在为 {} 模式启用系统代理: {}", mode, proxy_address);
@@ -200,6 +214,14 @@ pub async fn start_proxy(
     // A-1: Transition lifecycle → Starting
     {
         let mut lifecycle = state.lifecycle.lock().await;
+        if matches!(
+            *lifecycle,
+            ProxyLifecycle::Starting { .. }
+                | ProxyLifecycle::Running { .. }
+                | ProxyLifecycle::Stopping
+        ) {
+            return Err(format!("Proxy is busy: {}", *lifecycle));
+        }
         *lifecycle = ProxyLifecycle::Starting {
             mode: mode.clone(),
             started_at: std::time::Instant::now(),
@@ -260,34 +282,31 @@ pub async fn start_proxy(
     }
     .await;
 
-    // A-1: Transition lifecycle based on result
-    {
-        let mut lifecycle = state.lifecycle.lock().await;
-        match &result {
-            Ok(_) => {
-                *lifecycle = ProxyLifecycle::Running {
-                    mode: mode.clone(),
-                    pid: None,
-                };
-                log::info!("Proxy lifecycle: {}", *lifecycle);
-                // Update tray
-                let lang = state.language.lock().await.clone();
-                update_tray_menu(&app, &mode, true, &lang);
-            }
-            Err(msg) => {
-                // Cleanup partial startup failures (zombies)
-                let _ = manager.stop().await;
-
-                *lifecycle = ProxyLifecycle::Error {
-                    message: msg.clone(),
-                };
-                log::error!("Proxy lifecycle: {}", *lifecycle);
-                // Update tray
-                let lang = state.language.lock().await.clone();
-                update_tray_menu(&app, "off", false, &lang);
-            }
+    if let Err(message) = &result {
+        if let Err(cleanup_error) = crate::core::cleanup_proxy_runtime(&manager, &state).await {
+            log::error!("Failed to clean up partial startup: {}", cleanup_error);
         }
+        let mut lifecycle = state.lifecycle.lock().await;
+        *lifecycle = ProxyLifecycle::Error {
+            message: message.clone(),
+        };
+        log::error!("Proxy lifecycle: {}", *lifecycle);
+    } else {
+        let mut lifecycle = state.lifecycle.lock().await;
+        *lifecycle = ProxyLifecycle::Running {
+            mode: mode.clone(),
+            pid: None,
+        };
+        log::info!("Proxy lifecycle: {}", *lifecycle);
     }
+
+    let lang = state.language.lock().await.clone();
+    update_tray_menu(
+        &app,
+        if result.is_ok() { &mode } else { "off" },
+        result.is_ok(),
+        &lang,
+    );
 
     result
 }
@@ -305,29 +324,8 @@ pub async fn stop_proxy(
         log::info!("Proxy lifecycle: {}", *lifecycle);
     }
 
-    // Stop sing-box first
-    manager.stop().await?;
+    let cleanup_result = crate::core::cleanup_proxy_runtime(&manager, &state).await;
     SingBoxManager::remove_pid_file(&app);
-
-    // I-2: Restore original proxy state OR disable — never both
-    let mut sys_state_guard = state.saved_sysproxy_state.lock().await;
-    let saved_state = sys_state_guard.take();
-
-    if saved_state.is_some() {
-        match crate::core::sysproxy::restore_proxy_state(saved_state) {
-            Ok(_) => log::info!("已恢复原始系统代理设置"),
-            Err(e) => {
-                log::error!("恢复系统代理设置失败: {}，尝试直接禁用", e);
-                let _ = crate::core::sysproxy::disable_system_proxy();
-            }
-        }
-    } else {
-        // No saved state — just disable
-        match crate::core::sysproxy::disable_system_proxy() {
-            Ok(_) => log::info!("系统代理已禁用"),
-            Err(e) => log::error!("禁用系统代理失败: {}", e),
-        }
-    }
 
     // A-1: Transition lifecycle → Idle
     {
@@ -340,7 +338,7 @@ pub async fn stop_proxy(
     // Update tray
     let lang = state.language.lock().await.clone();
     update_tray_menu(&app, "off", false, &lang);
-    Ok(())
+    cleanup_result
 }
 
 #[command]

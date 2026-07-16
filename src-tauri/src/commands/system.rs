@@ -41,7 +41,9 @@ pub async fn start_traffic_push(app: AppHandle) -> Result<(), String> {
                                 consecutive_failures
                             );
                             if consecutive_failures >= 20 {
-                                log::warn!("Traffic push encountering many failures, slowing down...");
+                                log::warn!(
+                                    "Traffic push encountering many failures, slowing down..."
+                                );
                                 tokio::time::sleep(Duration::from_secs(5)).await;
                                 consecutive_failures = 0;
                             } else {
@@ -173,8 +175,10 @@ pub async fn update_tray_language(app: AppHandle, lang: String) -> Result<(), St
     let state = app.state::<crate::core::state::AppState>();
 
     // Update local state
-    let mut lang_guard = state.language.lock().await;
-    *lang_guard = lang.clone();
+    {
+        let mut lang_guard = state.language.lock().await;
+        *lang_guard = lang.clone();
+    }
 
     // Update tray menu
     let lifecycle = state.lifecycle.lock().await;

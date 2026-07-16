@@ -24,7 +24,7 @@ interface Connection {
 }
 
 interface TrafficPoint {
-    time: string;
+    time: number;
     upload: number;
     download: number;
 }
@@ -33,13 +33,12 @@ interface ConnectionsResponse {
     connections?: Connection[];
 }
 
-function createInitialTrafficData(timeLocale: string): TrafficPoint[] {
+function createInitialTrafficData(): TrafficPoint[] {
     const initialData: TrafficPoint[] = [];
     const now = new Date();
     for (let i = 6; i >= 0; i--) {
-        const time = new Date(now.getTime() - i * 5000);
         initialData.push({
-            time: time.toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            time: now.getTime() - i * 5000,
             upload: 0,
             download: 0
         });
@@ -49,26 +48,14 @@ function createInitialTrafficData(timeLocale: string): TrafficPoint[] {
 
 export default function Traffic() {
     const { t, i18n } = useTranslation();
-    const { realtime, total, isPolling, startPolling, stopPolling } = useTrafficStore();
-    const { isConnected } = useProxyStore();
+    const { realtime, total, isPolling } = useTrafficStore();
+    const isConnected = useProxyStore((state) => state.isConnected);
     const timeLocale = i18n.language === 'zh-CN' ? 'zh-CN' : 'en-US';
-    const [trafficData, setTrafficData] = useState<TrafficPoint[]>(() => createInitialTrafficData(timeLocale));
+    const [trafficData, setTrafficData] = useState<TrafficPoint[]>(createInitialTrafficData);
     const [connections, setConnections] = useState<Connection[]>([]);
     const [showConnections, setShowConnections] = useState(false);
 
-    // Start/stop polling based on connection state
-    useEffect(() => {
-        if (isConnected && !isPolling) {
-            startPolling();
-        } else if (!isConnected && isPolling) {
-            stopPolling();
-        }
-        return () => {
-            if (isPolling) stopPolling();
-        };
-    }, [isConnected, isPolling, startPolling, stopPolling]);
-
-    const { trafficTickRate } = useSettingsStore();
+    const trafficTickRate = useSettingsStore((state) => state.trafficTickRate);
 
     // Update traffic chart data periodically to avoid jumps and properly drop to 0
     useEffect(() => {
@@ -78,9 +65,8 @@ export default function Traffic() {
             const currentRealtime = useTrafficStore.getState().realtime;
             setTrafficData(prev => {
                 const newData = [...prev.slice(1)];
-                const now = new Date();
                 newData.push({
-                    time: now.toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 1 }),
+                    time: Date.now(),
                     upload: currentRealtime.up,
                     download: currentRealtime.down
                 });
@@ -89,7 +75,7 @@ export default function Traffic() {
         }, trafficTickRate); 
         
         return () => clearInterval(interval);
-    }, [isPolling, trafficTickRate, timeLocale]);
+    }, [isPolling, trafficTickRate]);
 
     // Fetch connections periodically
     useEffect(() => {
@@ -175,14 +161,29 @@ export default function Traffic() {
                                 <stop offset="95%" stopColor="#58A6FF" stopOpacity={0} />
                             </linearGradient>
                         </defs>
-                        <XAxis dataKey="time" stroke="var(--text-muted)" fontSize={12} tickMargin={10} minTickGap={30} />
+                        <XAxis
+                            dataKey="time"
+                            stroke="var(--text-muted)"
+                            fontSize={12}
+                            tickMargin={10}
+                            minTickGap={30}
+                            tickFormatter={(value: number) => new Date(value).toLocaleTimeString(timeLocale, {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit'
+                            })}
+                        />
                         <YAxis stroke="var(--text-muted)" fontSize={12} tickFormatter={formatSpeedTick} width={80} />
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" vertical={false} />
                         <Tooltip
                             contentStyle={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)', borderRadius: '8px' }}
                             itemStyle={{ color: 'var(--text-main)' }}
                             formatter={(value: unknown, name: unknown) => [formatSpeed(Number(value) || 0), String(name)]}
-                            labelFormatter={(label) => `${t('traffic.time')}: ${label}`}
+                            labelFormatter={(label) => `${t('traffic.time')}: ${new Date(Number(label)).toLocaleTimeString(timeLocale, {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit'
+                            })}`}
                         />
                         <Area type="monotone" dataKey="download" stroke="#3FB950" fillOpacity={1} fill="url(#colorDown)" name={t('traffic.download')} isAnimationActive={false} />
                         <Area type="monotone" dataKey="upload" stroke="#58A6FF" fillOpacity={1} fill="url(#colorUp)" name={t('traffic.upload')} isAnimationActive={false} />

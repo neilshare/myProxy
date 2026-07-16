@@ -166,6 +166,7 @@ impl SingBoxManager {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(target_os = "windows")]
     fn write_pid_file(app: &AppHandle, pid: u32) {
         if let Ok(app_config_dir) = app.path().app_config_dir() {
             let _ = std::fs::create_dir_all(&app_config_dir);
@@ -420,15 +421,15 @@ impl SingBoxManager {
                     log::info!("Requesting root for TUN mode via osascript");
 
                     let singbox_path = Self::resolve_singbox_path(app)?;
-                    let script = format!(
-                        r#"do shell script "'{}' run -c '{}'" with administrator privileges"#,
-                        singbox_path.display(),
-                        config_path
-                    );
-
                     match std::process::Command::new("osascript")
                         .arg("-e")
-                        .arg(&script)
+                        .arg("on run argv")
+                        .arg("-e")
+                        .arg("do shell script (quoted form of item 1 of argv) & \" run -c \" & (quoted form of item 2 of argv) with administrator privileges")
+                        .arg("-e")
+                        .arg("end run")
+                        .arg(&singbox_path)
+                        .arg(config_path)
                         .spawn()
                     {
                         Ok(child) => {
@@ -508,16 +509,15 @@ impl SingBoxManager {
 
         // ── Log tailing + health monitoring task ──
         let mode_str = mode.to_string();
-        
+
+        #[cfg(target_os = "windows")]
         let (target_pid, target_handle) = {
             let pid_guard = self.elevated_pid.lock().await;
-            #[cfg(target_os = "windows")]
             let process_guard = self.elevated_process.lock().await;
-            
+
             let mut pid = *pid_guard;
-            #[cfg(target_os = "windows")]
             let handle = *process_guard;
-            
+
             // If not an elevated process, try to get PID from the sidecar child
             if pid.is_none() {
                 let child_guard = self.child.lock().await;
@@ -525,10 +525,23 @@ impl SingBoxManager {
                     pid = Some(child.pid());
                 }
             }
-            
-            (pid, 
-             #[cfg(target_os = "windows")]
-             handle)
+
+            (pid, handle)
+        };
+
+        #[cfg(not(target_os = "windows"))]
+        let target_pid = {
+            let pid_guard = self.elevated_pid.lock().await;
+            let mut pid = *pid_guard;
+
+            if pid.is_none() {
+                let child_guard = self.child.lock().await;
+                if let Some(child) = &*child_guard {
+                    pid = Some(child.pid());
+                }
+            }
+
+            pid
         };
 
         // For system mode, wait a bit for the process to start listening

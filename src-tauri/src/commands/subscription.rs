@@ -60,7 +60,7 @@ pub async fn add_subscription(
 ) -> Result<Vec<Value>, String> {
     let url_trim = url.trim();
     let content = if url_trim.starts_with("http://") || url_trim.starts_with("https://") {
-        log::info!("Fetching subscription from: {}", url);
+        log::info!("Fetching remote subscription");
         fetch_subscription(&url).await?
     } else {
         url.clone()

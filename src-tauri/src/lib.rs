@@ -51,7 +51,9 @@ pub fn run() {
             }
 
             // R-2: 'Hide on Close' — prevent app termination on window close, keep proxy running
-            let window = app.get_webview_window("main").expect("main window");
+            let window = app
+                .get_webview_window("main")
+                .ok_or_else(|| std::io::Error::other("main window is unavailable"))?;
             let window_clone = window.clone();
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -102,17 +104,19 @@ pub fn run() {
                 // 1. Stop traffic pushing
                 commands::system::stop_traffic_push().ok();
 
-                // 2. Stop sing-box engine (synchronous wait)
+                // 2. Stop sing-box and restore the user's previous system proxy
                 let h = app_handle.clone();
                 tauri::async_runtime::block_on(async move {
-                    if let Some(mgr) = h.try_state::<core::singbox::SingBoxManager>() {
-                        let _ = mgr.stop().await;
+                    if let (Some(manager), Some(state)) = (
+                        h.try_state::<core::singbox::SingBoxManager>(),
+                        h.try_state::<core::state::AppState>(),
+                    ) {
+                        if let Err(error) = core::cleanup_proxy_runtime(&manager, &state).await {
+                            log::error!("Final proxy cleanup failed: {}", error);
+                        }
                     }
                     core::singbox::SingBoxManager::remove_pid_file(&h);
                 });
-
-                // 3. Disable/Restore system proxy
-                core::sysproxy::disable_system_proxy().ok();
 
                 log::info!("Cleanup finished.");
             }

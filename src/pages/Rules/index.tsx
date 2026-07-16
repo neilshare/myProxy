@@ -3,8 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { useRuleStore, type RouteRule, type RuleSubscription } from '../../store/ruleStore';
 import { useProxyStore } from '../../store/proxyStore';
 import { Plus, X, Globe, RefreshCcw, Eye, Loader2, Trash2 } from 'lucide-react';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './Rules.css';
 
 export default function Rules() {
@@ -296,18 +294,7 @@ export default function Rules() {
                             <button className="close-btn" onClick={() => setPreviewContent(null)}><X size={20} /></button>
                         </div>
                         <div className="dialog-body preview-body">
-                            <SyntaxHighlighter
-                                language={previewContent.trim().startsWith('{') ? 'json' : 'text'}
-                                style={vscDarkPlus}
-                                customStyle={{
-                                    margin: 0,
-                                    height: '100%',
-                                    borderRadius: 0,
-                                    fontSize: '13px'
-                                }}
-                            >
-                                {previewContent}
-                            </SyntaxHighlighter>
+                            <pre className="rule-preview"><code>{previewContent}</code></pre>
                         </div>
                         <div className="dialog-footer">
                             <button className="btn-ok" onClick={() => setPreviewContent(null)}>{t('rules.close')}</button>
@@ -318,5 +305,4 @@ export default function Rules() {
         </div>
     );
 }
-
 

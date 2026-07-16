@@ -18,6 +18,25 @@ pub struct ProxyState {
     pub enabled: bool,
     pub server: Option<String>,
     pub override_list: Option<String>,
+    #[cfg(target_os = "macos")]
+    macos_services: Vec<MacServiceProxyState>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Default)]
+struct MacProxyEndpoint {
+    enabled: bool,
+    host: Option<String>,
+    port: Option<String>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Default)]
+struct MacServiceProxyState {
+    service: String,
+    web: MacProxyEndpoint,
+    secure_web: MacProxyEndpoint,
+    bypass_domains: Vec<String>,
 }
 
 // ============================================================
@@ -69,13 +88,92 @@ fn parse_proxy_host_port(server: &str) -> Result<(String, String), String> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn read_macos_proxy(service: &str, command: &str) -> Result<MacProxyEndpoint, String> {
+    let output = std::process::Command::new("networksetup")
+        .args([command, service])
+        .output()
+        .map_err(|e| format!("无法读取 {service} 代理设置: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "无法读取 {service} 代理设置: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value = |name: &str| {
+        stdout.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            (key.trim() == name).then(|| value.trim().to_string())
+        })
+    };
+
+    Ok(MacProxyEndpoint {
+        enabled: value("Enabled").is_some_and(|value| value == "Yes"),
+        host: value("Server").filter(|value| !value.is_empty()),
+        port: value("Port").filter(|value| value != "0" && !value.is_empty()),
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn read_macos_bypass_domains(service: &str) -> Result<Vec<String>, String> {
+    let output = std::process::Command::new("networksetup")
+        .args(["-getproxybypassdomains", service])
+        .output()
+        .map_err(|e| format!("无法读取 {service} 代理绕过列表: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "无法读取 {service} 代理绕过列表: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("There aren't any"))
+        .map(ToOwned::to_owned)
+        .collect())
+}
+
+#[cfg(target_os = "macos")]
+fn run_networksetup(args: &[&str]) -> Result<(), String> {
+    let output = std::process::Command::new("networksetup")
+        .args(args)
+        .output()
+        .map_err(|e| format!("无法执行 networksetup: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn restore_macos_endpoint(
+    service: &str,
+    endpoint: &MacProxyEndpoint,
+    set_command: &str,
+    state_command: &str,
+) -> Result<(), String> {
+    if let (Some(host), Some(port)) = (&endpoint.host, &endpoint.port) {
+        run_networksetup(&[set_command, service, host, port])?;
+    }
+    run_networksetup(&[
+        state_command,
+        service,
+        if endpoint.enabled { "on" } else { "off" },
+    ])
+}
+
 // ============================================================
 // broadcast_settings_change
 // ============================================================
 
 /// Broadcast a system-wide setting refresh to allow browsers to pick up proxy settings immediately
+#[cfg(target_os = "windows")]
 fn broadcast_settings_change() {
-    #[cfg(target_os = "windows")]
     unsafe {
         // 1. Use WinINet API to notify
         InternetSetOptionW(
@@ -107,9 +205,6 @@ fn broadcast_settings_change() {
             std::ptr::null_mut(),
         );
     }
-
-    // macOS: System proxy changes take effect automatically via configd daemon.
-    // No manual broadcast is needed.
 }
 
 // ============================================================
@@ -179,47 +274,31 @@ pub fn save_proxy_state() -> Result<ProxyState, String> {
     #[cfg(target_os = "macos")]
     {
         let services = get_active_network_services()?;
-        let service = services
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "Wi-Fi".to_string());
+        let mut macos_services = Vec::with_capacity(services.len());
+        for service in services {
+            macos_services.push(MacServiceProxyState {
+                web: read_macos_proxy(&service, "-getwebproxy")?,
+                secure_web: read_macos_proxy(&service, "-getsecurewebproxy")?,
+                bypass_domains: read_macos_bypass_domains(&service)?,
+                service,
+            });
+        }
 
-        let output = std::process::Command::new("networksetup")
-            .args(["-getwebproxy", &service])
-            .output()
-            .map_err(|e| format!("无法读取代理设置: {}", e))?;
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let enabled = stdout
-            .lines()
-            .any(|l| l.trim().starts_with("Enabled:") && l.contains("Yes"));
-
-        let server_host = stdout
-            .lines()
-            .find(|l| l.trim().starts_with("Server:"))
-            .and_then(|l| l.split(':').nth(1))
-            .map(|s| s.trim().to_string());
-
-        let port = stdout
-            .lines()
-            .find(|l| l.trim().starts_with("Port:"))
-            .and_then(|l| l.split(':').nth(1))
-            .map(|s| s.trim().to_string());
-
-        let full_server = match (server_host, port) {
-            (Some(s), Some(p)) if !s.is_empty() && p != "0" => Some(format!("{}:{}", s, p)),
+        let first = macos_services.first();
+        let enabled = first.is_some_and(|state| state.web.enabled);
+        let full_server = first.and_then(|state| match (&state.web.host, &state.web.port) {
+            (Some(host), Some(port)) => Some(format!("{host}:{port}")),
             _ => None,
-        };
-
+        });
         log::info!(
-            "macOS 保存代理状态: enabled={}, server={:?}",
-            enabled,
-            full_server
+            "macOS saved proxy state for {} services",
+            macos_services.len()
         );
         Ok(ProxyState {
             enabled,
             server: full_server,
             override_list: None,
+            macos_services,
         })
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -269,38 +348,33 @@ pub fn restore_proxy_state(state: Option<ProxyState>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         if let Some(state) = state {
-            let services =
-                get_active_network_services().unwrap_or_else(|_| vec!["Wi-Fi".to_string()]);
+            for service_state in &state.macos_services {
+                let service = service_state.service.as_str();
+                restore_macos_endpoint(
+                    service,
+                    &service_state.web,
+                    "-setwebproxy",
+                    "-setwebproxystate",
+                )?;
+                restore_macos_endpoint(
+                    service,
+                    &service_state.secure_web,
+                    "-setsecurewebproxy",
+                    "-setsecurewebproxystate",
+                )?;
 
-            if state.enabled {
-                if let Some(server) = &state.server {
-                    let (host, port) = parse_proxy_host_port(server)?;
-                    for svc in &services {
-                        let _ = std::process::Command::new("networksetup")
-                            .args(["-setwebproxy", svc, &host, &port])
-                            .output();
-                        let _ = std::process::Command::new("networksetup")
-                            .args(["-setsecurewebproxy", svc, &host, &port])
-                            .output();
-                        let _ = std::process::Command::new("networksetup")
-                            .args(["-setwebproxystate", svc, "on"])
-                            .output();
-                        let _ = std::process::Command::new("networksetup")
-                            .args(["-setsecurewebproxystate", svc, "on"])
-                            .output();
-                    }
+                let mut bypass_args = vec!["-setproxybypassdomains", service];
+                if service_state.bypass_domains.is_empty() {
+                    bypass_args.push("");
+                } else {
+                    bypass_args.extend(service_state.bypass_domains.iter().map(String::as_str));
                 }
-            } else {
-                for svc in &services {
-                    let _ = std::process::Command::new("networksetup")
-                        .args(["-setwebproxystate", svc, "off"])
-                        .output();
-                    let _ = std::process::Command::new("networksetup")
-                        .args(["-setsecurewebproxystate", svc, "off"])
-                        .output();
-                }
+                run_networksetup(&bypass_args)?;
             }
-            log::info!("已恢复原始系统代理设置 (macOS)");
+            log::info!(
+                "Restored proxy settings for {} macOS services",
+                state.macos_services.len()
+            );
         }
         Ok(())
     }
@@ -341,7 +415,7 @@ pub fn verify_system_proxy(expected_server: &str, expected_enabled: bool) -> Res
                 s_lower == exp_lower || exp_lower.contains(&s_lower) || s_lower.contains(&exp_lower)
             }
             (None, expected) => expected.is_empty(),
-            (Some(s), "") => s.trim().is_empty(),
+            (Some(s), expected) if expected.is_empty() => s.trim().is_empty(),
             _ => false,
         };
 
@@ -620,9 +694,6 @@ pub fn disable_system_proxy() -> Result<(), String> {
                 .output();
             let _ = std::process::Command::new("networksetup")
                 .args(["-setsecurewebproxystate", svc, "off"])
-                .output();
-            let _ = std::process::Command::new("networksetup")
-                .args(["-setsocksfirewallproxystate", svc, "off"])
                 .output();
         }
         log::info!("macOS 系统代理已禁用");
