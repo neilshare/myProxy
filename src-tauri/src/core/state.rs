@@ -48,15 +48,24 @@ impl std::fmt::Display for ProxyLifecycle {
 }
 
 pub struct AppState {
-    pub saved_sysproxy_state: Mutex<Option<ProxyState>>,
+    pub system_proxy: Mutex<SystemProxySession>,
+    /// Serializes every lifecycle transaction, not just state transitions.
+    pub operation: Mutex<()>,
     pub lifecycle: Mutex<ProxyLifecycle>,
     pub language: Mutex<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct SystemProxySession {
+    pub snapshot: Option<ProxyState>,
+    pub mutated: bool,
 }
 
 impl AppState {
     pub fn new() -> Self {
         Self {
-            saved_sysproxy_state: Mutex::new(None),
+            system_proxy: Mutex::new(SystemProxySession::default()),
+            operation: Mutex::new(()),
             lifecycle: Mutex::new(ProxyLifecycle::Idle),
             language: Mutex::new("en-US".to_string()),
         }
@@ -66,5 +75,36 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppState, SystemProxySession};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_new_session_has_no_system_proxy_ownership() {
+        let session = SystemProxySession::default();
+        assert!(!session.mutated);
+        assert!(session.snapshot.is_none());
+    }
+
+    #[tokio::test]
+    async fn operation_mutex_serializes_lifecycle_transactions() {
+        let state = Arc::new(AppState::new());
+        let first = state.operation.lock().await;
+        let contender = Arc::clone(&state);
+        let blocked = tokio::time::timeout(std::time::Duration::from_millis(20), async move {
+            let _second = contender.operation.lock().await;
+        })
+        .await;
+        assert!(blocked.is_err());
+        drop(first);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), state.operation.lock())
+                .await
+                .is_ok()
+        );
     }
 }

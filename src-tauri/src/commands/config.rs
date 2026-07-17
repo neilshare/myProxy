@@ -44,7 +44,7 @@ pub async fn save_config(
     let config_str = serde_json::to_string_pretty(&config)
         .map_err(|e| format!("Failed to serialize config: {}", e))?;
 
-    fs::write(&config_path, config_str).map_err(|e| format!("Failed to write config: {}", e))?;
+    crate::core::storage::atomic_write(&config_path, config_str.as_bytes(), true)?;
 
     // Get current mode
     let mut current_mode = String::from("rule");

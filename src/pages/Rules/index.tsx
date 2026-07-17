@@ -7,18 +7,17 @@ import './Rules.css';
 
 export default function Rules() {
     const { t } = useTranslation();
-    const { 
-        rules, 
-        ruleSubscriptions, 
-        routingSettings,
-        fetchRules, 
-        saveRules, 
-        saveRuleSubscriptions, 
-        saveRoutingSettings,
-        refreshSubscription, 
-        getRuleContent 
-    } = useRuleStore();
-    const { globalProxy, toggleGlobalProxy } = useProxyStore();
+    const rules = useRuleStore((state) => state.rules);
+    const ruleSubscriptions = useRuleStore((state) => state.ruleSubscriptions);
+    const routingSettings = useRuleStore((state) => state.routingSettings);
+    const fetchRules = useRuleStore((state) => state.fetchRules);
+    const saveRules = useRuleStore((state) => state.saveRules);
+    const saveRuleSubscriptions = useRuleStore((state) => state.saveRuleSubscriptions);
+    const saveRoutingSettings = useRuleStore((state) => state.saveRoutingSettings);
+    const refreshSubscription = useRuleStore((state) => state.refreshSubscription);
+    const getRuleContent = useRuleStore((state) => state.getRuleContent);
+    const globalProxy = useProxyStore((state) => state.globalProxy);
+    const toggleGlobalProxy = useProxyStore((state) => state.toggleGlobalProxy);
     const [isAddDialogOpen, setIsAddDialogOpen] = useState<'rule' | 'sub' | null>(null);
     const [previewContent, setPreviewContent] = useState<string | null>(null);
     const [isRefreshing, setIsRefreshing] = useState<string | null>(null); // tag
@@ -53,7 +52,7 @@ export default function Rules() {
         if (!newSubUrl.trim()) return;
         const newSub: RuleSubscription = {
             id: Date.now().toString(),
-            tag: newSubTag.trim() || 'Remote Rule',
+            tag: newSubTag.trim() || `remote-rule-${Date.now()}`,
             url: newSubUrl.trim(),
             policy: 'proxy', // Default to proxy for remote rules
             enabled: true,
@@ -305,4 +304,3 @@ export default function Rules() {
         </div>
     );
 }
-

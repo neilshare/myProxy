@@ -13,7 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Store the previous system proxy state for restoration
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ProxyState {
     pub enabled: bool,
     pub server: Option<String>,
@@ -22,8 +22,24 @@ pub struct ProxyState {
     macos_services: Vec<MacServiceProxyState>,
 }
 
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, PartialEq, Eq)]
+enum RegistryValueRestore {
+    Set(String),
+    Delete,
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_string_restore_plan(state: &ProxyState) -> (RegistryValueRestore, RegistryValueRestore) {
+    let action = |value: &Option<String>| match value {
+        Some(value) => RegistryValueRestore::Set(value.clone()),
+        None => RegistryValueRestore::Delete,
+    };
+    (action(&state.server), action(&state.override_list))
+}
+
 #[cfg(target_os = "macos")]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct MacProxyEndpoint {
     enabled: bool,
     host: Option<String>,
@@ -31,12 +47,65 @@ struct MacProxyEndpoint {
 }
 
 #[cfg(target_os = "macos")]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct MacServiceProxyState {
     service: String,
     web: MacProxyEndpoint,
     secure_web: MacProxyEndpoint,
     bypass_domains: Vec<String>,
+}
+
+const PROXY_STATE_FILE: &str = "system-proxy-state.json";
+
+pub fn persist_proxy_state(app: &tauri::AppHandle, state: &ProxyState) -> Result<(), String> {
+    use tauri::Manager;
+    let directory = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| format!("Failed to resolve config directory: {error}"))?;
+    let contents = serde_json::to_vec_pretty(state)
+        .map_err(|error| format!("Failed to serialize system proxy state: {error}"))?;
+    crate::core::storage::atomic_write(&directory.join(PROXY_STATE_FILE), &contents, true)
+}
+
+pub fn remove_persisted_proxy_state(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let path = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| format!("Failed to resolve config directory: {error}"))?
+        .join(PROXY_STATE_FILE);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Failed to remove {}: {error}", path.display())),
+    }
+}
+
+pub fn recover_persisted_proxy_state(app: &tauri::AppHandle) -> Result<bool, String> {
+    let Some(state) = load_persisted_proxy_state(app)? else {
+        return Ok(false);
+    };
+    restore_proxy_state(Some(state))?;
+    remove_persisted_proxy_state(app)?;
+    Ok(true)
+}
+
+pub fn load_persisted_proxy_state(app: &tauri::AppHandle) -> Result<Option<ProxyState>, String> {
+    use tauri::Manager;
+    let path = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| format!("Failed to resolve config directory: {error}"))?
+        .join(PROXY_STATE_FILE);
+    let contents = match std::fs::read(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Failed to read {}: {error}", path.display())),
+    };
+    let state = serde_json::from_slice(&contents)
+        .map_err(|error| format!("Invalid persisted system proxy state: {error}"))?;
+    Ok(Some(state))
 }
 
 // ============================================================
@@ -324,21 +393,29 @@ pub fn restore_proxy_state(state: Option<ProxyState>) -> Result<(), String> {
                 )
                 .map_err(|e| format!("无法打开注册表键: {}", e))?;
 
-            if state.enabled {
-                if let Some(server) = &state.server {
-                    key.set_value("ProxyEnable", &1u32)
-                        .map_err(|e| format!("无法设置ProxyEnable: {}", e))?;
-                    key.set_value("ProxyServer", server)
-                        .map_err(|e| format!("无法设置ProxyServer: {}", e))?;
-                }
-                if let Some(override_list) = &state.override_list {
-                    key.set_value("ProxyOverride", override_list)
-                        .map_err(|e| format!("无法设置ProxyOverride: {}", e))?;
-                }
-            } else {
-                key.set_value("ProxyEnable", &0u32)
-                    .map_err(|e| format!("无法设置ProxyEnable: {}", e))?;
+            let (server_action, override_action) = windows_string_restore_plan(&state);
+            match server_action {
+                RegistryValueRestore::Set(server) => key
+                    .set_value("ProxyServer", &server)
+                    .map_err(|e| format!("无法设置ProxyServer: {e}"))?,
+                RegistryValueRestore::Delete => match key.delete_value("ProxyServer") {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(format!("无法删除ProxyServer: {error}")),
+                },
             }
+            match override_action {
+                RegistryValueRestore::Set(override_list) => key
+                    .set_value("ProxyOverride", &override_list)
+                    .map_err(|e| format!("无法设置ProxyOverride: {e}"))?,
+                RegistryValueRestore::Delete => match key.delete_value("ProxyOverride") {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(format!("无法删除ProxyOverride: {error}")),
+                },
+            }
+            key.set_value("ProxyEnable", &u32::from(state.enabled))
+                .map_err(|e| format!("无法设置ProxyEnable: {e}"))?;
 
             broadcast_settings_change();
             log::info!("已恢复原始系统代理设置");
@@ -348,28 +425,41 @@ pub fn restore_proxy_state(state: Option<ProxyState>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         if let Some(state) = state {
+            let mut errors = Vec::new();
             for service_state in &state.macos_services {
                 let service = service_state.service.as_str();
-                restore_macos_endpoint(
+                if let Err(error) = restore_macos_endpoint(
                     service,
                     &service_state.web,
                     "-setwebproxy",
                     "-setwebproxystate",
-                )?;
-                restore_macos_endpoint(
+                ) {
+                    errors.push(format!("{service} web proxy: {error}"));
+                }
+                if let Err(error) = restore_macos_endpoint(
                     service,
                     &service_state.secure_web,
                     "-setsecurewebproxy",
                     "-setsecurewebproxystate",
-                )?;
+                ) {
+                    errors.push(format!("{service} secure web proxy: {error}"));
+                }
 
                 let mut bypass_args = vec!["-setproxybypassdomains", service];
                 if service_state.bypass_domains.is_empty() {
-                    bypass_args.push("");
+                    bypass_args.push("Empty");
                 } else {
                     bypass_args.extend(service_state.bypass_domains.iter().map(String::as_str));
                 }
-                run_networksetup(&bypass_args)?;
+                if let Err(error) = run_networksetup(&bypass_args) {
+                    errors.push(format!("{service} bypass domains: {error}"));
+                }
+            }
+            if !errors.is_empty() {
+                return Err(format!(
+                    "Failed to fully restore macOS proxy: {}",
+                    errors.join("; ")
+                ));
             }
             log::info!(
                 "Restored proxy settings for {} macOS services",
@@ -415,7 +505,7 @@ pub fn verify_system_proxy(expected_server: &str, expected_enabled: bool) -> Res
                 s_lower == exp_lower || exp_lower.contains(&s_lower) || s_lower.contains(&exp_lower)
             }
             (None, expected) => expected.is_empty(),
-            (Some(s), expected) if expected.is_empty() => s.trim().is_empty(),
+            (Some(s), "") => s.trim().is_empty(),
             _ => false,
         };
 
@@ -580,33 +670,18 @@ pub fn enable_system_proxy(server: &str, bypass: &str) -> Result<(), String> {
 
         for svc in &services {
             // HTTP proxy
-            std::process::Command::new("networksetup")
-                .args(["-setwebproxy", svc, &host, &port])
-                .output()
-                .map_err(|e| format!("设置HTTP代理失败: {}", e))?;
-            std::process::Command::new("networksetup")
-                .args(["-setwebproxystate", svc, "on"])
-                .output()
-                .map_err(|e| format!("启用HTTP代理失败: {}", e))?;
+            run_networksetup(&["-setwebproxy", svc, &host, &port])?;
+            run_networksetup(&["-setwebproxystate", svc, "on"])?;
 
             // HTTPS proxy
-            std::process::Command::new("networksetup")
-                .args(["-setsecurewebproxy", svc, &host, &port])
-                .output()
-                .map_err(|e| format!("设置HTTPS代理失败: {}", e))?;
-            std::process::Command::new("networksetup")
-                .args(["-setsecurewebproxystate", svc, "on"])
-                .output()
-                .map_err(|e| format!("启用HTTPS代理失败: {}", e))?;
+            run_networksetup(&["-setsecurewebproxy", svc, &host, &port])?;
+            run_networksetup(&["-setsecurewebproxystate", svc, "on"])?;
 
             // Bypass domains
             if !bypass_domains.is_empty() {
                 let mut args: Vec<&str> = vec!["-setproxybypassdomains", svc];
                 args.extend(&bypass_domains);
-                std::process::Command::new("networksetup")
-                    .args(&args)
-                    .output()
-                    .map_err(|e| format!("设置绕过域名失败: {}", e))?;
+                run_networksetup(&args)?;
             }
         }
 
@@ -619,14 +694,8 @@ pub fn enable_system_proxy(server: &str, bypass: &str) -> Result<(), String> {
                 log::info!("macOS 系统代理验证成功");
                 Ok(())
             }
-            Ok(false) => {
-                log::warn!("macOS 系统代理设置验证失败，但已尝试启用");
-                Ok(()) // Non-fatal: some networks may not reflect immediately
-            }
-            Err(e) => {
-                log::warn!("验证 macOS 系统代理时出错: {}", e);
-                Ok(()) // Non-fatal
-            }
+            Ok(false) => Err("macOS system proxy verification failed".to_string()),
+            Err(e) => Err(format!("验证 macOS 系统代理时出错: {e}")),
         }
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -687,14 +756,10 @@ pub fn disable_system_proxy() -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let services = get_active_network_services().unwrap_or_else(|_| vec!["Wi-Fi".to_string()]);
+        let services = get_active_network_services()?;
         for svc in &services {
-            let _ = std::process::Command::new("networksetup")
-                .args(["-setwebproxystate", svc, "off"])
-                .output();
-            let _ = std::process::Command::new("networksetup")
-                .args(["-setsecurewebproxystate", svc, "off"])
-                .output();
+            run_networksetup(&["-setwebproxystate", svc, "off"])?;
+            run_networksetup(&["-setsecurewebproxystate", svc, "off"])?;
         }
         log::info!("macOS 系统代理已禁用");
         Ok(())
@@ -805,5 +870,34 @@ pub fn disable_auto_start() -> Result<(), String> {
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{windows_string_restore_plan, ProxyState, RegistryValueRestore};
+
+    #[test]
+    fn windows_restore_plan_preserves_present_and_absent_values() {
+        let present = ProxyState {
+            enabled: false,
+            server: Some("old:8080".to_string()),
+            override_list: Some("localhost".to_string()),
+            #[cfg(target_os = "macos")]
+            macos_services: Vec::new(),
+        };
+        assert_eq!(
+            windows_string_restore_plan(&present),
+            (
+                RegistryValueRestore::Set("old:8080".to_string()),
+                RegistryValueRestore::Set("localhost".to_string())
+            )
+        );
+
+        let absent = ProxyState::default();
+        assert_eq!(
+            windows_string_restore_plan(&absent),
+            (RegistryValueRestore::Delete, RegistryValueRestore::Delete)
+        );
     }
 }

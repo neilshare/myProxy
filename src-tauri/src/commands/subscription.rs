@@ -25,7 +25,7 @@ fn save_nodes_to_disk(app: &AppHandle, nodes: &Vec<Value>) -> Result<(), String>
         let _ = fs::create_dir_all(&app_dir);
     }
     let content = serde_json::to_string_pretty(nodes).map_err(|e| e.to_string())?;
-    fs::write(path, content).map_err(|e| e.to_string())?;
+    crate::core::storage::atomic_write(&path, content.as_bytes(), true)?;
     Ok(())
 }
 

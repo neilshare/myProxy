@@ -6,16 +6,10 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // S-1: Registration of emergency cleanup hook (Crash-Safe)
-    // H-4: Only restore system proxy here — process cleanup is handled by
-    // SingBoxManager::Drop which uses precise PID/handle termination
     std::panic::set_hook(Box::new(|info| {
         log::error!("CRITICAL PANIC OCCURRED: {:?}", info);
-        // Best-effort cleanup of sysproxy to avoid leaving user with no internet
-        let _ = core::sysproxy::disable_system_proxy();
-        // Note: sing-box process cleanup is handled by SingBoxManager::Drop
-        // which terminates only the process we started (by PID/handle),
-        // not all sing-box instances on the system
+        // Never mutate system proxy without an ownership snapshot. A persisted
+        // snapshot is recovered during the next application startup.
     }));
 
     tauri::Builder::default()
@@ -37,6 +31,23 @@ pub fn run() {
             log::info!("[PERF] Tray setup complete");
             core::singbox::SingBoxManager::cleanup_stale_pid_file(app.handle());
             log::info!("[PERF] PID cleanup complete");
+            match core::sysproxy::recover_persisted_proxy_state(app.handle()) {
+                Ok(true) => log::warn!("Recovered system proxy state from an interrupted session"),
+                Ok(false) => {}
+                Err(error) => {
+                    log::error!("System proxy crash recovery failed: {error}");
+                    let snapshot = core::sysproxy::load_persisted_proxy_state(app.handle())
+                        .ok()
+                        .flatten();
+                    let state = app.state::<core::state::AppState>();
+                    tauri::async_runtime::block_on(async move {
+                        let mut session = state.system_proxy.lock().await;
+                        session.snapshot = snapshot;
+                        // Blocks start from overwriting the durable recovery record.
+                        session.mutated = true;
+                    });
+                }
+            }
 
             // Sync tray with saved state
             let handle = app.handle().clone();
@@ -111,11 +122,12 @@ pub fn run() {
                         h.try_state::<core::singbox::SingBoxManager>(),
                         h.try_state::<core::state::AppState>(),
                     ) {
-                        if let Err(error) = core::cleanup_proxy_runtime(&manager, &state).await {
-                            log::error!("Final proxy cleanup failed: {}", error);
+                        let _operation = state.operation.lock().await;
+                        match core::cleanup_proxy_runtime(&h, &manager, &state).await {
+                            Ok(()) => core::singbox::SingBoxManager::remove_pid_file(&h),
+                            Err(error) => log::error!("Final proxy cleanup failed: {}", error),
                         }
                     }
-                    core::singbox::SingBoxManager::remove_pid_file(&h);
                 });
 
                 log::info!("Cleanup finished.");

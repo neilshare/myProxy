@@ -136,7 +136,9 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
                 logStore.addOperationLog('代理模式切换完成');
             } catch (e) {
                 logStore.addErrorLog('模式切换失败', String(e));
-                set({ isConnected: false }); // Force disconnect on failure
+                const rollbackError = await invoke('stop_proxy').then(() => null).catch((error) => error);
+                set({ isConnected: false, lastError: rollbackError ? `${String(e)}; rollback failed: ${String(rollbackError)}` : String(e) });
+                if (rollbackError) logStore.addErrorLog('模式切换回滚失败', String(rollbackError));
             }
         }
     },
@@ -169,10 +171,16 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
                         dnsConfig,
                         portConfig,
                     });
+                    await invoke('update_proxy_settings', {
+                        nodeId: activeNodeId,
+                        globalProxy,
+                    });
                     logStore.addOperationLog('全量重启完成');
                 } catch (restartErr) {
                     logStore.addErrorLog('全量重启也失败了', String(restartErr));
-                    set({ isConnected: false });
+                    const rollbackError = await invoke('stop_proxy').then(() => null).catch((error) => error);
+                    set({ isConnected: false, lastError: rollbackError ? `${String(restartErr)}; rollback failed: ${String(rollbackError)}` : String(restartErr) });
+                    if (rollbackError) logStore.addErrorLog('全局代理回滚失败', String(rollbackError));
                 }
             }
         }
@@ -225,10 +233,13 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
                         dnsConfig,
                         portConfig,
                     });
+                    await invoke('update_proxy_settings', { nodeId, globalProxy });
                     logStore.addOperationLog('全量重启完成');
                 } catch (restartErr) {
                     logStore.addErrorLog('全量重启也失败了', String(restartErr));
-                    set({ isConnected: false });
+                    const rollbackError = await invoke('stop_proxy').then(() => null).catch((error) => error);
+                    set({ isConnected: false, lastError: rollbackError ? `${String(restartErr)}; rollback failed: ${String(rollbackError)}` : String(restartErr) });
+                    if (rollbackError) logStore.addErrorLog('节点切换回滚失败', String(rollbackError));
                 }
             }
         }
@@ -258,6 +269,7 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
             }
 
             set({ isConnecting: true });
+            let backendMayHaveStarted = false;
             logStore.addOperationLog('正在连接代理...', 
                 `节点: ${selectedNode.name}, 模式: ${effectiveMode}`);
 
@@ -265,6 +277,7 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
                 // M-1: Use settings from settingsStore instead of hardcoded defaults
                 const { portConfig, dnsConfig } = getSettingsConfig();
 
+                backendMayHaveStarted = true;
                 await invoke('start_proxy', {
                     mode: effectiveMode,
                     nodeId: activeNodeId,
@@ -283,9 +296,18 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
                 // 启动健康检查
                 get().startHealthCheck();
             } catch (err: unknown) {
+                const rollbackError: unknown = backendMayHaveStarted
+                    ? await invoke('stop_proxy').then(() => null).catch((error) => error)
+                    : null;
                 console.error('Connection failed', err);
-                set({ isConnected: false, lastError: String(err) });
+                const detail = rollbackError
+                    ? `${String(err)}; rollback failed: ${String(rollbackError)}`
+                    : String(err);
+                set({ isConnected: false, lastError: detail });
                 logStore.addErrorLog('代理连接失败', String(err));
+                if (rollbackError) {
+                    logStore.addErrorLog('代理启动回滚失败', String(rollbackError));
+                }
             } finally {
                 set({ isConnecting: false });
             }

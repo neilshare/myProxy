@@ -8,14 +8,17 @@ use tauri_plugin_shell::ShellExt;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Mutex;
 
-#[cfg(target_os = "windows")]
-const PID_FILE_NAME: &str = "sing-box.pid";
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct PidRecord {
+    pid: u32,
+    executable: String,
+}
 
 fn pid_file_path(app_config_dir: &Path) -> PathBuf {
     app_config_dir.join("sing-box.pid")
 }
 
-fn terminate_process_by_pid(pid: u32) {
+fn terminate_process_by_pid(pid: u32) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         unsafe {
@@ -26,17 +29,31 @@ fn terminate_process_by_pid(pid: u32) {
 
             let handle = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
             if handle != 0 {
-                let _ = TerminateProcess(handle, 1);
+                if TerminateProcess(handle, 1) == 0 {
+                    CloseHandle(handle);
+                    return Err(format!("Failed to terminate process {pid}"));
+                }
                 CloseHandle(handle);
+                return Ok(());
             }
+            Err(format!("Failed to open process {pid} for termination"))
         }
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = std::process::Command::new("kill")
+        let output = std::process::Command::new("kill")
             .args(["-9", &pid.to_string()])
-            .output();
+            .output()
+            .map_err(|error| format!("Failed to execute kill for {pid}: {error}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Failed to terminate {pid}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        }
     }
 }
 
@@ -79,7 +96,68 @@ fn is_pid_alive(pid: u32) -> bool {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        unsafe { libc::kill(pid as i32, 0) == 0 }
+        let result = unsafe { libc::kill(pid as i32, 0) };
+        result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+}
+
+fn process_matches_executable(pid: u32, executable: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("(Get-Process -Id {pid} -ErrorAction SilentlyContinue).Path"),
+            ])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .is_some_and(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .eq_ignore_ascii_case(&executable.to_string_lossy())
+            })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let expected = executable.to_string_lossy();
+        std::process::Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "command="])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .is_some_and(|output| {
+                let command = String::from_utf8_lossy(&output.stdout);
+                let command = command.trim();
+                command == expected
+                    || command
+                        .strip_prefix(expected.as_ref())
+                        .is_some_and(|suffix| suffix.starts_with(char::is_whitespace))
+            })
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn terminate_macos_elevated(pid: u32) -> Result<(), String> {
+    let script = format!(
+        "kill -TERM {pid}; for i in 1 2 3 4 5; do kill -0 {pid} 2>/dev/null || exit 0; sleep 1; done; kill -KILL {pid}"
+    );
+    let output = std::process::Command::new("osascript")
+        .args([
+            "-e",
+            &format!("do shell script {:?} with administrator privileges", script),
+        ])
+        .output()
+        .map_err(|error| format!("Failed to stop elevated process: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Failed to stop elevated process: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
     }
 }
 
@@ -115,9 +193,14 @@ unsafe impl Sync for SendHandle {}
 
 pub struct SingBoxManager {
     child: Mutex<Option<CommandChild>>,
+    managed_pid: Mutex<Option<u32>>,
+    managed_executable: Mutex<Option<PathBuf>>,
     log_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    health_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// TUN mode elevated process PID (cross-platform)
     elevated_pid: Mutex<Option<u32>>,
+    #[cfg(target_os = "macos")]
+    elevated_executable: Mutex<Option<PathBuf>>,
     /// Windows-only: elevated process handle for lifecycle management
     #[cfg(target_os = "windows")]
     elevated_process: Mutex<Option<SendHandle>>,
@@ -129,8 +212,13 @@ impl SingBoxManager {
     pub fn new() -> Self {
         Self {
             child: Mutex::new(None),
+            managed_pid: Mutex::new(None),
+            managed_executable: Mutex::new(None),
             log_task: Mutex::new(None),
+            health_task: Mutex::new(None),
             elevated_pid: Mutex::new(None),
+            #[cfg(target_os = "macos")]
+            elevated_executable: Mutex::new(None),
             #[cfg(target_os = "windows")]
             elevated_process: Mutex::new(None),
             clash_secret: Mutex::new(String::new()),
@@ -156,22 +244,61 @@ impl SingBoxManager {
         let Ok(pid_text) = std::fs::read_to_string(&path) else {
             return;
         };
-        let Ok(pid) = pid_text.trim().parse::<u32>() else {
+        let Ok(record) = serde_json::from_str::<PidRecord>(&pid_text) else {
             let _ = std::fs::remove_file(&path);
             return;
         };
 
-        log::warn!("Cleaning stale sing-box process from pid file: {}", pid);
-        terminate_process_by_pid(pid);
+        #[cfg(target_os = "windows")]
+        let identity_matches = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!(
+                    "(Get-Process -Id {} -ErrorAction SilentlyContinue).Path",
+                    record.pid
+                ),
+            ])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .is_some_and(|output| {
+                let actual = String::from_utf8_lossy(&output.stdout);
+                actual.trim().eq_ignore_ascii_case(&record.executable)
+            });
+        #[cfg(not(target_os = "windows"))]
+        let identity_matches =
+            process_matches_executable(record.pid, std::path::Path::new(&record.executable));
+
+        if identity_matches {
+            log::warn!("Cleaning verified stale sing-box process: {}", record.pid);
+            #[cfg(target_os = "macos")]
+            let termination = terminate_macos_elevated(record.pid);
+            #[cfg(not(target_os = "macos"))]
+            let termination = terminate_process_by_pid(record.pid);
+            if let Err(error) = termination {
+                log::error!("Stale process cleanup failed: {error}");
+                return;
+            }
+        } else {
+            log::warn!("Refusing to terminate unverified stale PID {}", record.pid);
+        }
         let _ = std::fs::remove_file(&path);
     }
 
-    #[cfg(target_os = "windows")]
-    fn write_pid_file(app: &AppHandle, pid: u32) {
-        if let Ok(app_config_dir) = app.path().app_config_dir() {
-            let _ = std::fs::create_dir_all(&app_config_dir);
-            let _ = std::fs::write(pid_file_path(&app_config_dir), pid.to_string());
-        }
+    fn write_pid_file(app: &AppHandle, pid: u32, executable: &Path) -> Result<(), String> {
+        let app_config_dir = app
+            .path()
+            .app_config_dir()
+            .map_err(|error| format!("Failed to resolve PID record directory: {error}"))?;
+        let record = PidRecord {
+            pid,
+            executable: executable.to_string_lossy().to_string(),
+        };
+        let contents = serde_json::to_vec_pretty(&record)
+            .map_err(|error| format!("Failed to serialize PID record: {error}"))?;
+        crate::core::storage::atomic_write(&pid_file_path(&app_config_dir), &contents, true)
     }
 
     pub fn remove_pid_file(app: &AppHandle) {
@@ -302,7 +429,7 @@ impl SingBoxManager {
         mode: &str,
     ) -> Result<(), String> {
         // 0. Ensure no older instances are running (cleanup zombies)
-        let _ = self.stop().await;
+        self.stop().await?;
         Self::cleanup_stale_pid_file(app);
         // Small delay to release port handles
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -315,7 +442,9 @@ impl SingBoxManager {
 
         let mut child_guard = self.child.lock().await;
         if let Some(child) = child_guard.take() {
-            let _ = child.kill();
+            child
+                .kill()
+                .map_err(|error| format!("Failed to stop previous sidecar: {error}"))?;
         }
 
         let mut log_guard = self.log_task.lock().await;
@@ -344,6 +473,9 @@ impl SingBoxManager {
         let app_config_dir = app.path().app_config_dir().unwrap();
         let _ = std::fs::remove_file(app_config_dir.join("engine.log"));
         let _ = std::fs::remove_file(app_config_dir.join("cache.db"));
+        // Pre-create the engine log as the desktop user. Elevated sing-box can
+        // write it without making the health monitor depend on a root:0600 file.
+        crate::core::storage::atomic_write(&app_config_dir.join("engine.log"), b"", true)?;
 
         log_append("Starting sing-box engine...");
 
@@ -404,7 +536,7 @@ impl SingBoxManager {
                     *process_guard = Some(h);
                     let mut pid_guard = self.elevated_pid.lock().await;
                     *pid_guard = Some(p);
-                    Self::write_pid_file(app, p);
+                    Self::write_pid_file(app, p, &singbox_path)?;
                     log_append(&format!(
                         "Elevated process started successfully. PID: {}",
                         p
@@ -421,35 +553,40 @@ impl SingBoxManager {
                     log::info!("Requesting root for TUN mode via osascript");
 
                     let singbox_path = Self::resolve_singbox_path(app)?;
-                    match std::process::Command::new("osascript")
+                    let output = std::process::Command::new("osascript")
                         .arg("-e")
                         .arg("on run argv")
                         .arg("-e")
-                        .arg("do shell script (quoted form of item 1 of argv) & \" run -c \" & (quoted form of item 2 of argv) with administrator privileges")
+                        .arg("do shell script \"umask 077; \" & (quoted form of item 1 of argv) & \" run -c \" & (quoted form of item 2 of argv) & \" >/dev/null 2>&1 & echo $!\" with administrator privileges")
                         .arg("-e")
                         .arg("end run")
                         .arg(&singbox_path)
                         .arg(config_path)
-                        .spawn()
-                    {
-                        Ok(child) => {
-                            let pid = child.id();
-                            let mut pid_guard = self.elevated_pid.lock().await;
-                            *pid_guard = Some(pid);
-                            log_append(&format!(
-                                "sing-box TUN 模式已通过 osascript 提权启动, PID: {}",
-                                pid
-                            ));
-                        }
-                        Err(e) => {
-                            let err_msg = format!("提权启动失败: {}", e);
-                            log_append(&err_msg);
-                            return Err(err_msg);
-                        }
+                        .output()
+                        .map_err(|error| format!("提权启动失败: {error}"))?;
+                    if output.status.success() {
+                        let pid = String::from_utf8_lossy(&output.stdout)
+                            .trim()
+                            .parse::<u32>()
+                            .map_err(|error| format!("无法解析提权 sing-box PID: {error}"))?;
+                        let mut pid_guard = self.elevated_pid.lock().await;
+                        *pid_guard = Some(pid);
+                        *self.elevated_executable.lock().await = Some(singbox_path.clone());
+                        Self::write_pid_file(app, pid, &singbox_path)?;
+                        log_append(&format!(
+                            "sing-box TUN 模式已提权启动, verified child PID: {}",
+                            pid
+                        ));
+                    } else {
+                        return Err(format!(
+                            "提权启动失败: {}",
+                            String::from_utf8_lossy(&output.stderr).trim()
+                        ));
                     }
                 } else {
                     // Already root — launch directly via sidecar
                     log::info!("Already root, spawning sing-box sidecar directly for TUN");
+                    let singbox_path = Self::resolve_singbox_path(app)?;
                     let command = app
                         .shell()
                         .sidecar("sing-box")
@@ -461,6 +598,8 @@ impl SingBoxManager {
                         log_append(&err_msg);
                         err_msg
                     })?;
+                    *self.managed_pid.lock().await = Some(child.pid());
+                    *self.managed_executable.lock().await = Some(singbox_path);
                     *child_guard = Some(child);
                     log_append("Sidecar process spawned as root.");
                 }
@@ -472,6 +611,7 @@ impl SingBoxManager {
                 if !crate::core::tun::check_admin() {
                     return Err("TUN mode requires root privileges.".to_string());
                 }
+                let singbox_path = Self::resolve_singbox_path(app)?;
                 let command = app
                     .shell()
                     .sidecar("sing-box")
@@ -483,12 +623,15 @@ impl SingBoxManager {
                     log_append(&err_msg);
                     err_msg
                 })?;
+                *self.managed_pid.lock().await = Some(child.pid());
+                *self.managed_executable.lock().await = Some(singbox_path);
                 *child_guard = Some(child);
             }
         } else {
             // ── System proxy / normal mode — no elevation needed ──
             log::info!("Spawning sing-box sidecar process");
             log_append("Spawning sidecar process...");
+            let singbox_path = Self::resolve_singbox_path(app)?;
             let command = app
                 .shell()
                 .sidecar("sing-box")
@@ -501,9 +644,12 @@ impl SingBoxManager {
                 log_append(&err_msg);
                 err_msg
             })?;
-            #[cfg(target_os = "windows")]
-            Self::write_pid_file(app, child.pid());
+            let child_pid = child.pid();
+            *self.managed_pid.lock().await = Some(child_pid);
+            *self.managed_executable.lock().await = Some(singbox_path.clone());
             *child_guard = Some(child);
+            #[cfg(target_os = "windows")]
+            Self::write_pid_file(app, child_pid, &singbox_path)?;
             log_append("Sidecar process spawned successfully.");
         }
 
@@ -553,6 +699,46 @@ impl SingBoxManager {
         let engine_log_path = app.path().app_config_dir().unwrap().join("engine.log");
         let engine_log_path_clone = engine_log_path.clone();
 
+        let health_app = app.clone();
+        let health_mode = mode_str.clone();
+        let health_handle = tokio::spawn(async move {
+            let mut failures = 0;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                let alive = {
+                    #[cfg(target_os = "windows")]
+                    {
+                        if let Some(handle) = target_handle {
+                            is_handle_alive(handle.0)
+                        } else {
+                            target_pid.is_some_and(is_pid_alive)
+                        }
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        target_pid.is_some_and(is_pid_alive)
+                    }
+                };
+                if alive {
+                    failures = 0;
+                    continue;
+                }
+                failures += 1;
+                if failures >= 2 {
+                    log::error!("Independent process health check failed (mode={health_mode})");
+                    tokio::spawn(async move {
+                        crate::commands::proxy::handle_runtime_failure(
+                            health_app,
+                            "代理核心进程已意外退出。".to_string(),
+                        )
+                        .await;
+                    });
+                    return;
+                }
+            }
+        });
+        *self.health_task.lock().await = Some(health_handle);
+
         let log_handle = tokio::spawn(async move {
             let engine_log_path = engine_log_path_clone;
 
@@ -571,7 +757,14 @@ impl SingBoxManager {
                     "Engine log file was not created within timeout: {:?}",
                     engine_log_path
                 );
-                let _ = app_clone.emit("singbox-error", "启动超时：日志文件未生成");
+                let failure_app = app_clone.clone();
+                tokio::spawn(async move {
+                    crate::commands::proxy::handle_runtime_failure(
+                        failure_app,
+                        "启动超时：日志文件未生成".to_string(),
+                    )
+                    .await;
+                });
                 return;
             }
 
@@ -665,10 +858,14 @@ impl SingBoxManager {
                                             // Allow 2 consecutive failures to avoid transient issues
                                             if health_failure_count >= 2 {
                                                 log::error!("sing-box process health check failed (mode={})", mode_str);
-                                                let _ = app_clone.emit(
-                                                    "singbox-error",
-                                                    "代理核心进程已意外退出。",
-                                                );
+                                                let failure_app = app_clone.clone();
+                                                tokio::spawn(async move {
+                                                    crate::commands::proxy::handle_runtime_failure(
+                                                        failure_app,
+                                                        "代理核心进程已意外退出。".to_string(),
+                                                    )
+                                                    .await;
+                                                });
                                                 return;
                                             }
                                         } else {
@@ -701,25 +898,52 @@ impl SingBoxManager {
         let mut child_guard = self.child.lock().await;
         if let Some(child) = child_guard.take() {
             log::info!("Killing managed sidecar child process");
-            let _ = child.kill();
+            if let Err(error) = child.kill() {
+                return Err(format!("Failed to kill managed sidecar: {error}"));
+            }
+            *self.managed_pid.lock().await = None;
+            *self.managed_executable.lock().await = None;
+        } else {
+            let pid = *self.managed_pid.lock().await;
+            let executable = self.managed_executable.lock().await.clone();
+            if let (Some(pid), Some(executable)) = (pid, executable) {
+                if is_pid_alive(pid) {
+                    if !process_matches_executable(pid, &executable) {
+                        return Err(format!(
+                            "Refusing to terminate unverified managed PID {pid}"
+                        ));
+                    }
+                    terminate_process_by_pid(pid)?;
+                }
+                *self.managed_pid.lock().await = None;
+                *self.managed_executable.lock().await = None;
+            }
         }
 
         // 2. Kill elevated process precisely by handle/PID
         #[cfg(target_os = "windows")]
         {
             let mut process_guard = self.elevated_process.lock().await;
-            if let Some(handle) = process_guard.take() {
+            let had_handle = if let Some(handle) = process_guard.take() {
                 log::info!("Terminating elevated process via Windows handle");
                 unsafe {
-                    windows_sys::Win32::System::Threading::TerminateProcess(handle.0, 1);
+                    if windows_sys::Win32::System::Threading::TerminateProcess(handle.0, 1) == 0 {
+                        windows_sys::Win32::Foundation::CloseHandle(handle.0);
+                        return Err("Failed to terminate elevated process handle".to_string());
+                    }
                     windows_sys::Win32::Foundation::CloseHandle(handle.0);
                 }
-            }
+                true
+            } else {
+                false
+            };
 
             let pid_guard = self.elevated_pid.lock().await;
-            if let Some(pid) = *pid_guard {
-                log::info!("Terminating elevated process via saved PID: {}", pid);
-                terminate_process_by_pid(pid);
+            if !had_handle {
+                if let Some(pid) = *pid_guard {
+                    log::info!("Terminating elevated process via saved PID: {}", pid);
+                    terminate_process_by_pid(pid)?;
+                }
             }
         }
 
@@ -728,10 +952,26 @@ impl SingBoxManager {
         {
             let pid_guard = self.elevated_pid.lock().await;
             if let Some(pid) = *pid_guard {
-                log::info!("Killing elevated process by PID: {}", pid);
-                let _ = std::process::Command::new("kill")
-                    .args(["-9", &pid.to_string()])
-                    .output();
+                if !is_pid_alive(pid) {
+                    log::info!("Elevated process {pid} has already exited");
+                } else {
+                    #[cfg(target_os = "macos")]
+                    {
+                        let expected = self.elevated_executable.lock().await.clone();
+                        let matches = expected
+                            .as_ref()
+                            .is_some_and(|path| process_matches_executable(pid, path));
+                        if !matches {
+                            return Err(format!(
+                                "Refusing to terminate unverified elevated PID {pid}"
+                            ));
+                        }
+                        terminate_macos_elevated(pid)?;
+                        *self.elevated_executable.lock().await = None;
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    terminate_process_by_pid(pid)?;
+                }
             }
         }
 
@@ -742,6 +982,10 @@ impl SingBoxManager {
         // 5. Abort log tailing task
         let mut log_guard = self.log_task.lock().await;
         if let Some(task) = log_guard.take() {
+            task.abort();
+        }
+        let mut health_guard = self.health_task.lock().await;
+        if let Some(task) = health_guard.take() {
             task.abort();
         }
 

@@ -29,6 +29,8 @@ dist-ssr
 *.md
 !README.md
 !README.MD
+!Audit_17Jul.MD
+!ActionPlan_17Jul.MD
 PRD.MD
 *.ps1
 *.py

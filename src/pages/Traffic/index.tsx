@@ -48,7 +48,9 @@ function createInitialTrafficData(): TrafficPoint[] {
 
 export default function Traffic() {
     const { t, i18n } = useTranslation();
-    const { realtime, total, isPolling } = useTrafficStore();
+    const realtime = useTrafficStore((state) => state.realtime);
+    const total = useTrafficStore((state) => state.total);
+    const isPolling = useTrafficStore((state) => state.isPolling);
     const isConnected = useProxyStore((state) => state.isConnected);
     const timeLocale = i18n.language === 'zh-CN' ? 'zh-CN' : 'en-US';
     const [trafficData, setTrafficData] = useState<TrafficPoint[]>(createInitialTrafficData);

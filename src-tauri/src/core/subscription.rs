@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SUBSCRIPTION_USER_AGENT: &str = "ClashMetaForAndroid/2.11.0 myProxy/0.3.0";
+const SUBSCRIPTION_USER_AGENT: &str = "ClashMetaForAndroid/2.11.0 myProxy/1.0.0";
 
 /// R-5: Fetch subscription text from URL with timeout and size limit
 pub async fn fetch_subscription(url: &str) -> Result<String, String> {

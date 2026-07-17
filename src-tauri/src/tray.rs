@@ -24,13 +24,14 @@ pub fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>
                             h.try_state::<crate::core::singbox::SingBoxManager>(),
                             h.try_state::<crate::core::state::AppState>(),
                         ) {
-                            if let Err(error) =
-                                crate::core::cleanup_proxy_runtime(&manager, &state).await
-                            {
-                                log::error!("Tray shutdown cleanup failed: {}", error);
+                            let _operation = state.operation.lock().await;
+                            match crate::core::cleanup_proxy_runtime(&h, &manager, &state).await {
+                                Ok(()) => crate::core::singbox::SingBoxManager::remove_pid_file(&h),
+                                Err(error) => {
+                                    log::error!("Tray shutdown cleanup failed: {}", error)
+                                }
                             }
                         }
-                        crate::core::singbox::SingBoxManager::remove_pid_file(&h);
                     });
                     handle.exit(0);
                 }

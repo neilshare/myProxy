@@ -317,7 +317,7 @@ pub fn generate_config(
 
     // 2. Rule Subscriptions
     for sub in rule_subs {
-        let tag = sub["tag"].as_str().unwrap_or("remote-rules");
+        let stored_tag = sub["tag"].as_str().unwrap_or("remote-rules");
         if !sub["enabled"].as_bool().unwrap_or(true) {
             continue;
         }
@@ -325,30 +325,26 @@ pub fn generate_config(
         // Keep rule tags consistent with the download command. Besides
         // preventing path traversal, this avoids generating a config that
         // points at a cache file which could never have been written.
-        if tag.is_empty()
-            || !tag.chars().all(|character| {
-                character.is_alphanumeric() || character == '-' || character == '_'
-            })
-        {
+        let Ok(tag) = crate::core::rule_tag::canonical_rule_tag(stored_tag) else {
             log::warn!("Ignoring rule subscription with an invalid tag");
             continue;
-        }
+        };
 
         let cache_file = cache_dir.join(format!("{}.srs", tag));
         if cache_file.exists() {
             rule_sets.push(json!({
                 "type": "local",
-                "tag": tag,
+                "tag": &tag,
                 "format": "binary",
                 "path": cache_file.to_string_lossy()
             }));
-            available_rule_set_tags.push(tag.to_string());
+            available_rule_set_tags.push(tag.clone());
 
             let action = match sub["policy"].as_str().unwrap_or("proxy") {
                 "reject" => "block",
                 p => p,
             };
-            routing_rules.push(json!({ "rule_set": tag, "outbound": action }));
+            routing_rules.push(json!({ "rule_set": &tag, "outbound": action }));
         }
     }
 

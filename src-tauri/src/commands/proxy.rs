@@ -5,7 +5,7 @@ use crate::core::state::{AppState, ProxyLifecycle};
 use crate::tray::update_tray_menu;
 use serde_json::Value;
 use std::fs;
-use tauri::{command, AppHandle, Manager, State};
+use tauri::{command, AppHandle, Emitter, Manager, State};
 
 // ────────────────────────────────────────────────────────────────────
 // A-2: Decomposed helper functions for start_proxy pipeline
@@ -103,7 +103,7 @@ async fn prepare_config(
     let config_str =
         serde_json::to_string_pretty(&full_config).map_err(|e| format!("无法序列化配置: {}", e))?;
 
-    fs::write(&config_path, config_str).map_err(|e| format!("无法写入配置文件: {}", e))?;
+    crate::core::storage::atomic_write(&config_path, config_str.as_bytes(), true)?;
 
     Ok(config_path)
 }
@@ -188,8 +188,7 @@ fn configure_system_proxy(mode: &str, port_config: &Value) -> Result<(), String>
             }
         }
     } else {
-        log::info!("模式为 {}，正在禁用系统代理", mode);
-        let _ = crate::core::sysproxy::disable_system_proxy();
+        log::info!("模式为 {}，不修改系统代理", mode);
     }
 
     Ok(())
@@ -199,9 +198,8 @@ fn configure_system_proxy(mode: &str, port_config: &Value) -> Result<(), String>
 // Tauri command handlers
 // ────────────────────────────────────────────────────────────────────
 
-#[command]
 #[allow(clippy::too_many_arguments)]
-pub async fn start_proxy(
+async fn start_proxy_inner(
     app: AppHandle,
     mode: String,
     node_id: String,
@@ -211,6 +209,12 @@ pub async fn start_proxy(
     state: State<'_, AppState>,
     node_state: State<'_, NodeState>,
 ) -> Result<(), String> {
+    if state.system_proxy.lock().await.mutated {
+        return Err(
+            "A previous system proxy restoration is still pending; retry stop before starting"
+                .to_string(),
+        );
+    }
     // A-1: Transition lifecycle → Starting
     {
         let mut lifecycle = state.lifecycle.lock().await;
@@ -259,9 +263,12 @@ pub async fn start_proxy(
         // Step 4: save system proxy state
         if should_preserve_system_proxy_state(&mode) {
             let current_state = crate::core::sysproxy::save_proxy_state()?;
-            let mut sys_state_guard = state.saved_sysproxy_state.lock().await;
-            *sys_state_guard = Some(current_state);
-            log::info!("Saved current system proxy state to AppState");
+            crate::core::sysproxy::persist_proxy_state(&app, &current_state)?;
+            let mut session = state.system_proxy.lock().await;
+            session.snapshot = Some(current_state);
+            // Mark ownership before the first system mutation so partial failures roll back.
+            session.mutated = true;
+            log::info!("Persisted system proxy snapshot and acquired ownership");
         }
 
         // Step 5: launch engine
@@ -283,7 +290,8 @@ pub async fn start_proxy(
     .await;
 
     if let Err(message) = &result {
-        if let Err(cleanup_error) = crate::core::cleanup_proxy_runtime(&manager, &state).await {
+        if let Err(cleanup_error) = crate::core::cleanup_proxy_runtime(&app, &manager, &state).await
+        {
             log::error!("Failed to clean up partial startup: {}", cleanup_error);
         }
         let mut lifecycle = state.lifecycle.lock().await;
@@ -312,7 +320,32 @@ pub async fn start_proxy(
 }
 
 #[command]
-pub async fn stop_proxy(
+#[allow(clippy::too_many_arguments)]
+pub async fn start_proxy(
+    app: AppHandle,
+    mode: String,
+    node_id: String,
+    dns_config: Value,
+    port_config: Value,
+    manager: State<'_, SingBoxManager>,
+    state: State<'_, AppState>,
+    node_state: State<'_, NodeState>,
+) -> Result<(), String> {
+    let _operation = state.operation.lock().await;
+    start_proxy_inner(
+        app,
+        mode,
+        node_id,
+        dns_config,
+        port_config,
+        manager,
+        state.clone(),
+        node_state,
+    )
+    .await
+}
+
+async fn stop_proxy_inner(
     app: AppHandle,
     manager: State<'_, SingBoxManager>,
     state: State<'_, AppState>,
@@ -324,13 +357,20 @@ pub async fn stop_proxy(
         log::info!("Proxy lifecycle: {}", *lifecycle);
     }
 
-    let cleanup_result = crate::core::cleanup_proxy_runtime(&manager, &state).await;
-    SingBoxManager::remove_pid_file(&app);
+    let cleanup_result = crate::core::cleanup_proxy_runtime(&app, &manager, &state).await;
+    if cleanup_result.is_ok() {
+        SingBoxManager::remove_pid_file(&app);
+    }
 
     // A-1: Transition lifecycle → Idle
     {
         let mut lifecycle = state.lifecycle.lock().await;
-        *lifecycle = ProxyLifecycle::Idle;
+        *lifecycle = match &cleanup_result {
+            Ok(()) => ProxyLifecycle::Idle,
+            Err(message) => ProxyLifecycle::Error {
+                message: message.clone(),
+            },
+        };
         log::info!("Proxy lifecycle: {}", *lifecycle);
     }
 
@@ -339,6 +379,16 @@ pub async fn stop_proxy(
     let lang = state.language.lock().await.clone();
     update_tray_menu(&app, "off", false, &lang);
     cleanup_result
+}
+
+#[command]
+pub async fn stop_proxy(
+    app: AppHandle,
+    manager: State<'_, SingBoxManager>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let _operation = state.operation.lock().await;
+    stop_proxy_inner(app, manager, state.clone()).await
 }
 
 #[command]
@@ -353,26 +403,59 @@ pub async fn restart_proxy(
     state: State<'_, AppState>,
     node_state: State<'_, NodeState>,
 ) -> Result<(), String> {
+    let _operation = state.operation.lock().await;
     log::info!("正在重启代理服务...");
 
     // 1. Stop existing proxy first (don't worry about errors if already stopped)
-    let _ = stop_proxy(app.clone(), manager.clone(), state.clone()).await;
+    stop_proxy_inner(app.clone(), manager.clone(), state.clone()).await?;
 
     // 2. Small delay to ensure resources are freed
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
     // 3. Start proxy with new configuration
-    start_proxy(
+    start_proxy_inner(
         app,
         mode,
         node_id,
         dns_config,
         port_config,
         manager,
-        state,
+        state.clone(),
         node_state,
     )
     .await
+}
+
+/// Called by the engine monitor. Cleanup stays in the backend so the frontend
+/// event is only a notification of the final authoritative state.
+pub async fn handle_runtime_failure(app: AppHandle, message: String) {
+    let (Some(manager), Some(state)) = (
+        app.try_state::<SingBoxManager>(),
+        app.try_state::<AppState>(),
+    ) else {
+        log::error!("Runtime failure cleanup could not access managed state");
+        return;
+    };
+    let _operation = state.operation.lock().await;
+    if !state.lifecycle.lock().await.is_running() {
+        return;
+    }
+
+    let cleanup_error = crate::core::cleanup_proxy_runtime(&app, &manager, &state)
+        .await
+        .err();
+    if cleanup_error.is_none() {
+        SingBoxManager::remove_pid_file(&app);
+    }
+    let final_message = cleanup_error.map_or(message.clone(), |error| {
+        format!("{message} Cleanup also failed: {error}")
+    });
+    *state.lifecycle.lock().await = ProxyLifecycle::Error {
+        message: final_message.clone(),
+    };
+    let lang = state.language.lock().await.clone();
+    update_tray_menu(&app, "off", false, &lang);
+    let _ = app.emit("singbox-error", final_message);
 }
 
 #[command]
@@ -473,7 +556,7 @@ pub fn save_proxy_state(
         "timestamp": chrono::Utc::now().to_rfc3339()
     });
     let content = serde_json::to_string(&state).map_err(|e| e.to_string())?;
-    fs::write(path, content).map_err(|e| e.to_string())?;
+    crate::core::storage::atomic_write(&path, content.as_bytes(), true)?;
 
     log::info!(
         "已保存代理状态: 节点={}, 模式={}, 全局代理={}",

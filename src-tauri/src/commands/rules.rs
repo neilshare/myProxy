@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::fs;
 use tauri::{command, AppHandle, Manager};
 
@@ -47,7 +48,7 @@ pub fn save_rules(app: AppHandle, rules: Vec<Value>) -> Result<(), String> {
     let content = serde_json::to_string_pretty(&rules)
         .map_err(|e| format!("Failed to serialize rules: {}", e))?;
 
-    fs::write(&rules_path, content).map_err(|e| format!("Failed to write rules file: {}", e))?;
+    crate::core::storage::atomic_write(&rules_path, content.as_bytes(), false)?;
 
     log::info!("Saved {} routing rules.", rules.len());
     Ok(())
@@ -90,17 +91,71 @@ pub fn get_rule_subscriptions(app: AppHandle) -> Result<Vec<Value>, String> {
         return Ok(defaults);
     }
 
-    let content = fs::read_to_string(path)
+    let content = fs::read_to_string(&path)
         .map_err(|e| format!("Failed to read rule subscriptions: {}", e))?;
 
-    let subs: Vec<Value> = serde_json::from_str(&content)
+    let mut subs: Vec<Value> = serde_json::from_str(&content)
         .map_err(|e| format!("Failed to parse rule subscriptions JSON: {}", e))?;
+
+    let original = subs.clone();
+    canonicalize_subscriptions(&mut subs)?;
+    if subs != original {
+        let cache_dir = app_dir.join("rule_cache");
+        for (before, after) in original.iter().zip(&subs) {
+            let old_tag = before
+                .get("tag")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let new_tag = after.get("tag").and_then(Value::as_str).unwrap_or_default();
+            let legacy_tag: String = old_tag
+                .chars()
+                .filter(|character| {
+                    character.is_ascii_alphanumeric() || *character == '-' || *character == '_'
+                })
+                .collect();
+            let old_cache = cache_dir.join(format!("{legacy_tag}.srs"));
+            let new_cache = cache_dir.join(format!("{new_tag}.srs"));
+            if old_cache.exists() && !new_cache.exists() {
+                fs::rename(&old_cache, &new_cache).map_err(|error| {
+                    format!(
+                        "Failed to migrate rule cache {}: {error}",
+                        old_cache.display()
+                    )
+                })?;
+            }
+        }
+        let migrated = serde_json::to_string_pretty(&subs)
+            .map_err(|error| format!("Failed to serialize migrated subscriptions: {error}"))?;
+        crate::core::storage::atomic_write(&path, migrated.as_bytes(), false)?;
+    }
 
     Ok(subs)
 }
 
+fn canonicalize_subscriptions(subscriptions: &mut [Value]) -> Result<(), String> {
+    let mut tags = HashSet::new();
+    for subscription in subscriptions {
+        let original = subscription
+            .get("tag")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let canonical = crate::core::rule_tag::canonical_rule_tag(original)?;
+        if !tags.insert(canonical.clone()) {
+            return Err(format!("Duplicate canonical rule tag: {canonical}"));
+        }
+        let object = subscription
+            .as_object_mut()
+            .ok_or_else(|| "Rule subscription must be an object".to_string())?;
+        object.insert("tag".to_string(), Value::String(canonical));
+    }
+    Ok(())
+}
+
 #[command]
-pub fn save_rule_subscriptions(app: AppHandle, subscriptions: Vec<Value>) -> Result<(), String> {
+pub fn save_rule_subscriptions(
+    app: AppHandle,
+    mut subscriptions: Vec<Value>,
+) -> Result<Vec<Value>, String> {
     let app_dir = app
         .path()
         .app_config_dir()
@@ -110,14 +165,15 @@ pub fn save_rule_subscriptions(app: AppHandle, subscriptions: Vec<Value>) -> Res
         let _ = fs::create_dir_all(&app_dir);
     }
 
+    canonicalize_subscriptions(&mut subscriptions)?;
+
     let path = app_dir.join("rule_subscriptions.json");
     let content = serde_json::to_string_pretty(&subscriptions)
         .map_err(|e| format!("Failed to serialize rule subscriptions: {}", e))?;
 
-    fs::write(&path, content)
-        .map_err(|e| format!("Failed to write rule subscriptions file: {}", e))?;
+    crate::core::storage::atomic_write(&path, content.as_bytes(), false)?;
 
-    Ok(())
+    Ok(subscriptions)
 }
 /// M-2: Rule subscription download with status check, size limit, and atomic write
 #[command]
@@ -136,29 +192,16 @@ pub async fn refresh_rule_subscription(
         let _ = fs::create_dir_all(&cache_dir);
     }
 
-    let sanitized_tag = tag
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
-        .collect::<String>();
-
-    if sanitized_tag.is_empty() {
-        return Err("Invalid tag name".to_string());
-    }
+    let sanitized_tag = crate::core::rule_tag::canonical_rule_tag(&tag)?;
 
     let file_name = format!("{}.srs", sanitized_tag);
     let path = cache_dir.join(&file_name);
-    let tmp_path = cache_dir.join(format!("{}.tmp", sanitized_tag));
 
     log::info!("Refreshing rule set: {}", sanitized_tag);
     let body_bytes = crate::core::http::fetch_limited(&url, 50 * 1024 * 1024).await?;
     let total_bytes = body_bytes.len();
 
-    // M-2: Atomic write — write to temp file first, then rename
-    fs::write(&tmp_path, &body_bytes).map_err(|e| format!("Failed to write temp cache: {}", e))?;
-    fs::rename(&tmp_path, &path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path); // cleanup temp on rename failure
-        format!("Failed to finalize cache file: {}", e)
-    })?;
+    crate::core::storage::atomic_write(&path, &body_bytes, false)?;
 
     log::info!(
         "Rule set {} refreshed successfully ({} bytes)",
@@ -219,8 +262,7 @@ pub fn save_routing_settings(app: AppHandle, settings: Value) -> Result<(), Stri
     let content = serde_json::to_string_pretty(&settings)
         .map_err(|e| format!("Failed to serialize routing settings: {}", e))?;
 
-    fs::write(&path, content)
-        .map_err(|e| format!("Failed to write routing settings file: {}", e))?;
+    crate::core::storage::atomic_write(&path, content.as_bytes(), false)?;
 
     log::info!("Saved routing settings: {:?}", settings);
     Ok(())

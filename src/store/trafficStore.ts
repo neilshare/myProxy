@@ -19,6 +19,7 @@ interface TrafficState {
 
 let unlistenTraffic: UnlistenFn | null = null;
 let lastTrafficSave = 0;
+let pollingGeneration = 0;
 
 // Initialize total from localStorage if it's the same day
 const getInitialTotal = () => {
@@ -44,11 +45,12 @@ export const useTrafficStore = create<TrafficState>((set, get) => ({
 
     startPolling: async () => {
         if (get().isPolling) return;
+        const generation = ++pollingGeneration;
         set({ isPolling: true });
 
         try {
             await invoke('start_traffic_push');
-            unlistenTraffic = await listen<TrafficData>('traffic-update', (event) => {
+            const unlisten = await listen<TrafficData>('traffic-update', (event) => {
                 const state = get();
                 const newTotal = {
                     up: state.total.up + event.payload.up,
@@ -73,6 +75,12 @@ export const useTrafficStore = create<TrafficState>((set, get) => ({
                     total: newTotal
                 });
             });
+            if (generation !== pollingGeneration || !get().isPolling) {
+                unlisten();
+                return;
+            }
+            unlistenTraffic?.();
+            unlistenTraffic = unlisten;
         } catch (e) {
             console.error('Failed to start traffic push', e);
             set({ isPolling: false });
@@ -80,16 +88,16 @@ export const useTrafficStore = create<TrafficState>((set, get) => ({
     },
 
     stopPolling: async () => {
+        pollingGeneration += 1;
+        const unlisten = unlistenTraffic;
+        unlistenTraffic = null;
+        unlisten?.();
+        set({ isPolling: false, realtime: { up: 0, down: 0, connections: 0 } });
         try {
             await invoke('stop_traffic_push');
-            if (unlistenTraffic) {
-                unlistenTraffic();
-                unlistenTraffic = null;
-            }
         } catch (e) {
             console.error('Failed to stop traffic push', e);
         }
-        set({ isPolling: false, realtime: { up: 0, down: 0, connections: 0 } });
     },
 
     resetTotal: () => {

@@ -1,5 +1,4 @@
-/// Helper for TUN mode permission requests and setup
-
+//! Helper for TUN mode permission requests and setup.
 #[cfg(target_os = "windows")]
 pub fn check_admin() -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};

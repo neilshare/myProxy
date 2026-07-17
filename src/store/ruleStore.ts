@@ -85,8 +85,8 @@ export const useRuleStore = create<RuleState>((set, get) => ({
 
     saveRuleSubscriptions: async (newSubs) => {
         try {
-            await invoke('save_rule_subscriptions', { subscriptions: newSubs });
-            set({ ruleSubscriptions: newSubs });
+            const canonical = await invoke<RuleSubscription[]>('save_rule_subscriptions', { subscriptions: newSubs });
+            set({ ruleSubscriptions: canonical });
         } catch (e) {
             console.error('Failed to save rule subscriptions', e);
             throw e;
